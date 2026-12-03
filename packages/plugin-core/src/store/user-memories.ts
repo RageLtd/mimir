@@ -10,6 +10,7 @@
 
 import { Database } from "bun:sqlite";
 import { expandHomePath } from "../util";
+import { escapeFtsQuery } from "./org-replica-support";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS user_profile (
@@ -111,12 +112,14 @@ export const createUserMemoryStore = (dbPath: string) => {
       )
       .all();
 
+  // Terms are quoted because the query is free text: unquoted, FTS5 reads
+  // punctuation in it ("zero-data-retention") as query syntax.
   const searchMemories = (query: string) =>
     db
       .query<UserMemoryEntry, [string]>(
         "SELECT m.* FROM user_memories m JOIN user_memories_fts f ON m.id = f.rowid WHERE f.content MATCH ? ORDER BY f.rank",
       )
-      .all(query);
+      .all(escapeFtsQuery(query));
 
   const addMemory = (content: string) => {
     const row = db
