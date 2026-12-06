@@ -24,13 +24,13 @@ If the config file does not exist, call `AskUserQuestion` to obtain the URL exac
 
 ## Step 2 — fetch the mimir-cc binary
 
-Run the plugin's binary fetcher. It detects the platform, downloads the latest `mimir-cc` release asset from the (private) `RageLtd/mimir` repo into `~/.local/bin/mimir-cc`, and on macOS re-signs it:
+Run the plugin's binary fetcher. It detects the platform, downloads the latest `mimir-cc` release asset from the `RageLtd/mimir` repo into `~/.local/bin/mimir-cc`, and on macOS re-signs it:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/ensure-binary.sh"
 ```
 
-This needs `gh` installed and authenticated as an account with read access to `RageLtd/mimir` (or `curl` + `$GITHUB_TOKEN` as a fallback). Surface the script's output verbatim. Stop on a non-zero exit.
+This needs `gh` installed and authenticated (or `curl` + `$GITHUB_TOKEN` as a fallback). Surface the script's output verbatim. Stop on a non-zero exit.
 
 > **Developing the plugin locally?** Use `scripts/dev-install.sh` — it builds from source, atomically swaps the binary over `~/.local/bin/mimir-cc`, and pins dev mode so the updater won't overwrite it. For a one-off, you can instead `cd "${CLAUDE_PLUGIN_ROOT}" && ./build.sh` then run `"${CLAUDE_PLUGIN_ROOT}/dist/<platform>/mimir-cc" update ...` directly.
 

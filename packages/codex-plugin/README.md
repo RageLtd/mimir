@@ -24,8 +24,7 @@ codex plugin add mimir@mimir
 ```
 
 then tell codex to "install mimir". The skill downloads the released
-binary via `scripts/ensure-binary.sh codex` (your own `gh` auth — the
-repo is private, collaborators only) and runs
+binary via `scripts/ensure-binary.sh codex` (your own `gh` auth) and runs
 `mimir-codex-bin install <server-url>`.
 
 Fallback without the plugin system:

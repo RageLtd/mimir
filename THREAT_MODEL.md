@@ -158,7 +158,7 @@ AEAD tag, and cannot authorize the operator MCP with a tenant credential.
 | `/v1/system-prompt` | Server to client boot | Authentication in cloud mode; content is operator-published |
 | `/mcp` | Operator to global diagnostics | Dedicated `MIMIR_OPERATOR_TOKEN`; disabled when unset |
 | Dashboard forms and Custom Elements | Browser to same-origin APIs | Session gate, origin checks, local WebAuthn PRF ceremony, text-only rendering |
-| Client release/update channel | Publisher to developer device | Private repository transport today; publisher verification remains incomplete |
+| Client release/update channel | Publisher to developer device | Repository transport today; publisher verification remains incomplete |
 
 ## Key hierarchy and recovery
 
@@ -268,7 +268,7 @@ depending on a fresh-device recovery from the server copy.
 | TM-004 | Server replays or withholds valid state | High | Local high-water versions; strict monotonic acceptance; equal-state refusal | Fresh/wiped devices require an external transparency or peer checkpoint for proof of newest state |
 | TM-005 | Tenant reads process-wide logs | High | Dedicated operator token; endpoint disabled when unset | Token rotation and operator secret management remain operational duties |
 | TM-006 | Server reads project metadata | High | Deterministic local project identity; `/v1/projects` unmounted | Purge legacy `project` rows before claiming an upgraded deployment is fully operator-blind |
-| TM-007 | Malicious or substituted client release | Critical | Open-source review, authenticated private repository transport | Add attestations/digests and verify before binary replacement |
+| TM-007 | Malicious or substituted client release | Critical | Open-source review, authenticated repository transport | Add attestations/digests and verify before binary replacement |
 | TM-008 | Compromised developer device reads local data | High | OS device protections and credential store | Plaintext replica and source code are intentionally available to the local user |
 | TM-009 | Oversized authenticated input exhausts server resources | Medium | Batch, field, integer, closed-set, nonce, and payload bounds | Add route-wide body limits, quotas, and bounded connection timeouts |
 | TM-010 | Removed member reads future content | High | Rotation and per-member wraps | Removed member retains already received plaintext and old key generations |

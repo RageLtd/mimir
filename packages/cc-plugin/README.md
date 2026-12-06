@@ -11,7 +11,7 @@ There are two ways to run it:
 
 - **Claude Code 2.1.319 or later.**
 - **macOS on Apple Silicon or Linux on x64.** Releases ship `darwin-arm64` and `linux-x64` binaries only; `/mimir-install` fails on other platforms.
-- **The GitHub CLI (`gh`), authenticated.** Release binaries live in the private `RageLtd/mimir` repository, and `/mimir-install` fetches them with your own `gh` credentials, so you need read access to it and an active login:
+- **The GitHub CLI (`gh`), authenticated.** Release binaries live in the `RageLtd/mimir` repository, and `/mimir-install` fetches them with your own `gh` credentials, so you need an active login:
 
   ```bash
   gh auth login

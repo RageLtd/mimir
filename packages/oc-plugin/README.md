@@ -35,7 +35,7 @@ Add the `@RageLtd` scope to your `~/.npmrc` for GitHub Packages authentication:
 //npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}
 ```
 
-GitHub Packages requires a classic personal access token with the `read:packages` scope; fine-grained tokens are not supported. The token's account must also have read access to the private `RageLtd/mimir` repository. Export it in the shell that launches OpenCode:
+GitHub Packages requires a classic personal access token with the `read:packages` scope; fine-grained tokens are not supported. The token's account must also have read access to the `RageLtd/mimir` repository. Export it in the shell that launches OpenCode:
 
 ```bash
 export GITHUB_PACKAGES_TOKEN=ghp_...
