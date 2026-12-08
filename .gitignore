@@ -63,3 +63,6 @@ compose.override.yml
 security-ownership-map/
 security-ownership-rules.csv
 security_best_practices_report.md
+
+# Prototypes that aren't ready
+prototypes
