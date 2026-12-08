@@ -13,7 +13,7 @@ directory, and the files `/mimir-install` lands.
 <plugin root>/                 ← what Claude Code loads where the plugin is enabled
   hooks/register.ts            ← hooks module: persona, boot context, retrieval, voice anchors,
                                   tool gates, session lifecycle
-  hooks/hooks.json             ← names the module
+  hooks/hooks.json             ← names the module and the Stop command hook
   types/index.d.ts             ← the module's `$.state` contract
   .mcp.json                    ← mimir-local + mimir-logs stdio servers (the installed binary)
   agents/                      ← delegation workers

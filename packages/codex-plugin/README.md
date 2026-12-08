@@ -108,6 +108,7 @@ manual fallback.
 | PreToolUse (`^Bash$`) | `file-context` | cartographer + memory injection on single-file read commands, plus path-scoped (`paths:` frontmatter) project rules the first time a matching file is read |
 | PostToolUse (`^apply_patch$`) | `reindex` | detached per-file cart-index upsert |
 | Stop | `persist` | rollout-delta → local extraction → replica |
+| Stop | `handback` | questions to answer before work is reported as done, when the working tree has changes |
 | PreCompact | `precompact` | summary + fact distillation before discard |
 
 Codex-specific translation lives in two modules: `rollout-delta.ts`

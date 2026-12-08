@@ -23,7 +23,7 @@ const log = createLoggerFactory("mimir-plugin").createLogger("mimir-toml");
 
 export const MIMIR_TOML = "mimir.toml";
 
-const userConfigPath = () => join(mimirHome(), MIMIR_TOML);
+export const userConfigPath = () => join(mimirHome(), MIMIR_TOML);
 
 /**
  * Config file paths from the user level down to `dir`, shallowest

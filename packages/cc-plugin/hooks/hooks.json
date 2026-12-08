@@ -1,4 +1,17 @@
 {
-  "description": "Mimir's hooks module — every lifecycle, prompt and tool hook, in process. The brain runs in the mimir-cc binary through $.process.run.",
-  "modules": ["./register.ts"]
+  "description": "Mimir's hooks module — every lifecycle, prompt and tool hook, in process. The brain runs in the mimir-cc binary through $.process.run. One command hook, on Stop: the module cannot keep a turn going.",
+  "modules": ["./register.ts"],
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "MIMIR_ACTIVE=1 \"$HOME/.local/bin/mimir-cc\" handback",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
 }

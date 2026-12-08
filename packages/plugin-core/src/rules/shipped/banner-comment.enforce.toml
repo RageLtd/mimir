@@ -1,0 +1,10 @@
+id = "mimir-banner-comment"
+event = "file"
+severity = "nudge"
+message = "A banner, divider or closing-brace label only says where the reader is in the file. Delete it, or make the section a function or a file of its own."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?:^|\n)\s*(?://|#)\s*[-=*#~─━═]{3,}|\}\s*//\s*(?:end|fn|if|for|while|impl|mod|class|function|namespace|match|switch|loop)\b'

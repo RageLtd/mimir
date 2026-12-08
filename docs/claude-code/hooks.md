@@ -8,8 +8,8 @@ built this way, see [About the Claude Code plugin](architecture.md).
 
 The module is `packages/cc-plugin/hooks/register.ts`, loaded through the
 `modules` entry of `hooks/hooks.json`, with one file per concern. `hooks.json`
-names the module and nothing else; the plugin has no command hooks. It
-requires Claude Code 2.1.319 or later.
+names the module and one command hook, [`Stop`](#stop--hand-back-questions).
+It requires Claude Code 2.1.319 or later.
 
 Each hook reaches the brain by running the installed `mimir-cc` binary through
 `$.process.run`, with `MIMIR_ACTIVE=1` set for the run so the binary's gates
@@ -94,7 +94,7 @@ payload the two subcommands read. Both legs run at once and fail open on their
 own.
 
 **Rules** runs the rule engine against every `.claude/**/*.enforce.toml` file
-under the project root. A blocking finding denies the call with the findings
+under the project root and the rules Mimir ships. A blocking finding denies the call with the findings
 as the reason; a nudge rides the tool's result as context the model reads
 after it. The rule format is in the [`.enforce.toml` reference](../rules.md).
 
@@ -195,6 +195,22 @@ one precompact already summarised as it stands, runs nothing.
 After a `/clear` or a resume the process goes on under another session, so the
 hook flags the next prompt as a reset, and for a resume as one that starts
 `mimir-cc session-start` again.
+
+### `Stop` → hand-back questions
+
+The plugin's one command hook, declared in `hooks.json` and run as
+`mimir-cc handback` with the Stop payload on stdin. It is not in the module
+because `turn.complete` can add text beneath an answer but cannot keep the
+turn going.
+
+When the working tree has changes, it runs the
+[stop rules](../rules.md#stop-rules) and answers `decision: "block"` with their
+questions as the reason, so the model goes on and answers them. A session is
+asked once for each state of the tree. It fails open: an error is logged and
+the turn ends.
+
+Where an organization manages Claude Code and passes over a plugin's command
+hooks, this hook does not run.
 
 ## Distillation
 

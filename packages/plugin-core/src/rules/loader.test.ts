@@ -5,14 +5,18 @@ import * as path from "node:path";
 import { loadRules } from "./loader";
 
 let projectRoot: string;
+const savedHome = process.env.MIMIR_HOME;
 
 beforeEach(async () => {
   projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rules-loader-"));
   await fs.mkdir(path.join(projectRoot, ".claude"), { recursive: true });
+  process.env.MIMIR_HOME = path.join(projectRoot, "mimir-home");
 });
 
 afterEach(async () => {
   await fs.rm(projectRoot, { recursive: true, force: true });
+  if (savedHome === undefined) delete process.env.MIMIR_HOME;
+  else process.env.MIMIR_HOME = savedHome;
 });
 
 const writeRule = async (relativePath: string, contents: string) => {
@@ -21,6 +25,59 @@ const writeRule = async (relativePath: string, contents: string) => {
   await fs.writeFile(abs, contents);
   return abs;
 };
+
+test("a rule in Mimir's own rules directory loads after the project's", async () => {
+  const rule = (id: string) => `id = "${id}"
+event = "file"
+[[conditions]]
+field = "new_text"
+operator = "contains"
+pattern = "x"
+`;
+  await writeRule(".claude/project.enforce.toml", rule("project"));
+  await writeRule("mimir-home/rules/shipped.enforce.toml", rule("shipped"));
+
+  const result = await loadRules(projectRoot);
+
+  expect(result.errors).toEqual([]);
+  expect(result.rules.map((r) => r.id)).toEqual(["project", "shipped"]);
+});
+
+test("a project's mimir.toml switches a rule back on over the user's", async () => {
+  const rule = (id: string) => `id = "${id}"
+event = "file"
+[[conditions]]
+field = "new_text"
+operator = "contains"
+pattern = "x"
+`;
+  await writeRule(".claude/a.enforce.toml", rule("a"));
+  await writeRule(".claude/b.enforce.toml", rule("b"));
+  await writeRule("mimir-home/mimir.toml", "[rules]\na = false\nb = false\n");
+  await writeRule("mimir.toml", "[rules]\nb = true\n");
+
+  const result = await loadRules(projectRoot);
+
+  expect(result.rules.map((r) => r.id)).toEqual(["b"]);
+});
+
+test("a project rule with a shipped rule's id replaces it, with no load error", async () => {
+  const rule = (extra: string) => `id = "mimir-banner-comment"
+event = "file"
+${extra}
+[[conditions]]
+field = "new_text"
+operator = "contains"
+pattern = "x"
+`;
+  await writeRule(".claude/off.enforce.toml", rule("enabled = false"));
+  await writeRule("mimir-home/rules/banner.enforce.toml", rule(""));
+
+  const result = await loadRules(projectRoot);
+
+  expect(result.errors).toEqual([]);
+  expect(result.rules.map((r) => r.enabled)).toEqual([false]);
+});
 
 describe("loadRules — severity", () => {
   const body = `event = "file"

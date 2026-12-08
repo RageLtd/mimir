@@ -1,0 +1,10 @@
+id = "mimir-doc-comment-restates-name"
+event = "file"
+severity = "nudge"
+message = "This doc comment opens by repeating the name of the item it sits on (${1}). Say what a caller cannot see in the name and signature, or delete it."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?:///|/\*\*)\s*(?:\*\s+)?(?i:(?:an?\s+|the\s+)?(\w{3,})(?:e?s|e?d|ing)?\b[^\n]*\n(?:\s*(?:///|\*|#\[)[^\n]*\n)*\s*(?:(?:pub(?:\([a-z]+\))?|export|default|async|const|static|unsafe)\s+)*(?:fn|function|struct|enum|trait|type|interface|class|const|let|mod)\s+\1)'

@@ -54,7 +54,11 @@ import { augmentReadOutput, createFileContextCache } from "./file-context";
 import { extractLastUserPrompt, injectLeadingContext } from "./message-inject";
 import { orgMemoryTools } from "./org-memory-tools";
 import { appendScopedRules, createScopedRulesSeen } from "./scoped-rules";
-import { createEventHandler } from "./session-events";
+import {
+  askAtHandback,
+  createEventHandler,
+  subscribeEvents,
+} from "./session-events";
 import { normalizeToolCalls } from "./tool-map";
 import {
   cartographerTools,
@@ -462,17 +466,8 @@ export const MimirPlugin = Plugin.define({
       client: ctx,
       sessionRoles,
     });
-    const controller = new AbortController();
-    void (async () => {
-      for await (const event of ctx.event.subscribe({
-        signal: controller.signal,
-      })) {
-        await handleEvent(event);
-      }
-    })().catch((err) => {
-      if (!controller.signal.aborted)
-        log.error("event subscription failed", { error: errMessage(err) });
-    });
+    const controller = subscribeEvents(ctx, handleEvent, log);
+    await askAtHandback(ctx, log, projectRoot, sessionRoles);
     return () => {
       controller.abort();
       userMemoryStore?.close();

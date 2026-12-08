@@ -1,0 +1,10 @@
+id = "mimir-compat-alias"
+event = "file"
+severity = "nudge"
+message = "This reads as an old name kept alive: an alias, a renamed re-export or a deprecation marker. If nothing outside this change still uses the old name, remove it and update the callers."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '\bexport\s+(?:const|let|var)\s+\w+\s*=\s*(?!(?:true|false|null|undefined)\b)[A-Za-z_$][\w.$]*\s*;|\bexport\s*\{[^}]*\bas\s+(?!default\b)\w+[^}]*\}(?!\s*from)|\bpub\s+use\s+[^;]*\bas\s+\w+\s*;|@deprecated\b|#\[deprecated|\bDeprecationWarning\b'

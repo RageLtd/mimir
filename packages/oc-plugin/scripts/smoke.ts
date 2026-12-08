@@ -215,6 +215,7 @@ pattern = 'class SongSource'
   assert.deepEqual([...host.sessionHooks.keys()].sort(), [
     "compaction",
     "context",
+    "experimental.idle",
     "generate",
     "prompt",
     "title",
@@ -307,18 +308,6 @@ pattern = 'class SongSource'
       newString: "class SongSource {}",
     },
   });
-  await assert.rejects(
-    () => host.invoke(host.toolHooks, "execute.before", before("../../x.py")),
-    /needs the code-comments and less-code skills/,
-  );
-  for (const skill of ["code-comments", "less-code"]) {
-    await host.invoke(host.toolHooks, "execute.before", {
-      sessionID: "sess-smoke",
-      id: `skill-${skill}`,
-      tool: "skill",
-      input: { id: skill },
-    });
-  }
   await host.invoke(host.toolHooks, "execute.before", before("../../x.py"));
   await assert.rejects(
     () => host.invoke(host.toolHooks, "execute.before", before("../../x.ts")),

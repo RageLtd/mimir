@@ -1,0 +1,10 @@
+id = "mimir-todo-without-pointer"
+event = "file"
+severity = "nudge"
+message = "This TODO points at nothing. Name the issue, document or person that has the context and say what would trigger the work, or do the work now."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '\b(?:TODO|FIXME|XXX)\b(?![^\n]*(?:[A-Z][A-Z0-9]+-\d+|#\d+|https?://)|\(\w)'

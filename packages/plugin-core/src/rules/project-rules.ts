@@ -93,7 +93,7 @@ export const parseRuleFile = (raw: string) => {
   };
 };
 
-const isDirectory = async (path: string) => {
+export const isDirectory = async (path: string) => {
   const s = await stat(path).catch(() => null);
   return s?.isDirectory() ?? false;
 };

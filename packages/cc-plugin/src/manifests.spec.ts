@@ -50,9 +50,22 @@ const moduleSubcommands = async () => {
 };
 
 describe("hooks/hooks.json", () => {
-  test("names the hooks module and no command hooks", () => {
+  test("names the hooks module and one command hook, the hand-back questions on Stop", () => {
     expect(hooksJson.modules).toEqual(["./register.ts"]);
-    expect(hooksJson).not.toHaveProperty("hooks");
+    expect(hooksJson.hooks).toEqual({
+      Stop: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: 'MIMIR_ACTIVE=1 "$HOME/.local/bin/mimir-cc" handback',
+              timeout: 15,
+            },
+          ],
+        },
+      ],
+    });
+    expect(cliSource).toContain('case "handback":');
   });
 
   test("every subcommand the module runs exists in the CLI dispatch table", async () => {

@@ -24,6 +24,8 @@
  *                            run by the hooks module.
  *   verify                   Verify gate (hand-back payload),
  *                            run by the hooks module.
+ *   handback                 Hand-back questions (Stop payload on stdin),
+ *                            run by the Stop command hook.
  *   reindex [--worker ...]   After a file write. Default mode forks a worker
  *                            and exits; worker mode does the cartographer
  *                            parse + local index write.
@@ -44,6 +46,7 @@ import {
 import { runDelegateCommand, runReviewPromptCommand } from "./delegate-command";
 import { runFileContextHook } from "./file-context-hook";
 import { runGuardHook } from "./guard-hook";
+import { runHandbackHook } from "./handback-hook";
 import { withoutPayloadFlag } from "./hook-payload";
 import { runHygieneCommand } from "./hygiene-command";
 import { runInstallCommand } from "./install";
@@ -95,6 +98,8 @@ const USAGE = [
   "  verify --worktree <path> [--role impl|test] [--agent <id>] [--allow-empty]",
   "                          Run the gate by hand: re-check a retained worktree, or",
   "                          (--allow-empty) the merged tree as the integration check.",
+  "  handback                Questions to answer before work is reported as done,",
+  "                          when the working tree has changes (Stop payload on stdin).",
   "  delegate <start --plan <file> | task [--refactor] | allow-deletion <path>... |",
   "            allow-removal <path>... | status | stop>",
   "                          Turn the coordinator role on/off for this session;",
@@ -194,6 +199,9 @@ const dispatch = async (argv: readonly string[]): Promise<number> => {
 
     case "verify":
       return runVerifyHook(rest);
+
+    case "handback":
+      return runHandbackHook();
 
     case "delegate":
       return runDelegateCommand(rest);

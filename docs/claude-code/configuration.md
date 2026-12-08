@@ -11,7 +11,7 @@ To install the plugin, see the
 | `~/.mimir/config.json` | `/mimir-install`, `/mimir-update` | Runtime config the binary reads: server URL, database path, cartographer path, worker models. Shared with the other distributions; see [Shared config](../../packages/plugin-core/README.md#shared-config) |
 | `~/.mimir/settings.json` | `/mimir-install` | Claude Code settings the `mimir` wrapper passes with `--settings` |
 | `<project>/.claude/settings.local.json` | `mimir-cc enable` | Plugin enablement for one project |
-| `~/.mimir/mimir.toml`, `<project>/mimir.toml` | you | Developer preferences, such as worker models |
+| `~/.mimir/mimir.toml`, `<project>/mimir.toml` | you; install and update add the `[rules]` lines to the first | Developer preferences: worker models, and [which rules are on](../rules.md#turning-a-rule-off) |
 
 ## Wrapper settings (`~/.mimir/settings.json`)
 

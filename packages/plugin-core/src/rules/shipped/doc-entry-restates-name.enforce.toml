@@ -1,0 +1,10 @@
+id = "mimir-doc-entry-restates-name"
+event = "file"
+severity = "nudge"
+message = "This entry only repeats the name `${1}`. Leave it out, or say something a caller needs and the name does not show."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?:@param\s+(?:\{[^}]*\}\s*)?|:param\s+)(\w+)[:\s-]+(?i:(?:the|an?)\s+)?(?i:\1)\b[ \t.]*(?=\n|\*/|$)'

@@ -1,0 +1,10 @@
+id = "mimir-author-stamp-comment"
+event = "file"
+severity = "nudge"
+message = "This comment records who wrote the code or when. Version control records that; delete it."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?://|#|\*)\s*(?i:@?author\b|(?:created|written|added|modified) by\b|(?:created|updated|modified|added)(?: on)?:?\s+\d{4}-\d{2}-\d{2})'

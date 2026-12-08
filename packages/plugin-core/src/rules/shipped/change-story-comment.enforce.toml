@@ -1,0 +1,10 @@
+id = "mimir-change-story-comment"
+event = "file"
+severity = "nudge"
+message = "This comment tells the story of a change. A comment describes the code as it is: keep the part that stays true, and put the account of the change in the commit message or your report."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?://|#|\*)\s*(?i:(?:fixed|fix for|added for|moved from|previously|formerly|was changed|refactored|now (?:uses|returns|handles))\b)'

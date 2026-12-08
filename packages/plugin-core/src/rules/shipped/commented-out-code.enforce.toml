@@ -1,0 +1,10 @@
+id = "mimir-commented-out-code"
+event = "file"
+severity = "nudge"
+message = "This looks like commented-out code. Delete it: the history keeps the old version."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?:^|\n)\s*(?://(?!/)\s*(?:[^\n]*[;{]|\})|#\s*(?:def |return |import |from \w+ import |print\())\s*(?=\n|$)'

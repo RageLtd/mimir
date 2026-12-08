@@ -16,6 +16,11 @@ declare module "*.md" {
   export default text;
 }
 
+declare module "*.enforce.toml" {
+  const text: string;
+  export default text;
+}
+
 declare module "*.sh" {
   const text: string;
   export default text;

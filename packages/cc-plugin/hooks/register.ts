@@ -8,7 +8,7 @@
  *
  * `claude plugin validate .` reads this module the way the engine will;
  * `claude plugin test .` runs the `*.test.ts` beside it. hooks.json names
- * this file alone: no command hooks remain.
+ * this file and one command hook, the hand-back questions on Stop.
  */
 
 import type { Register } from "claude-code";

@@ -70,12 +70,6 @@ const ruleRefusal = (path: string, loaded: readonly string[] = []) => {
   return decision.allow ? "" : decision.reason;
 };
 
-/** Both skills a source file needs, plugin-qualified as the Skill tool names them. */
-const loadSourceSkills = async (agent?: { agent_id?: string }) => {
-  await loadSkill("mimir-cc:code-comments", agent);
-  await loadSkill("mimir-cc:less-code", agent);
-};
-
 describe("a Skill call", () => {
   test("is allowed", async () => {
     expect(await loadSkill("mimir-cc:code-comments")).toBeNull();
@@ -100,49 +94,17 @@ describe("the main loop with no delegation active", () => {
     ["Edit", { old_string: "0", new_string: "1" }],
     ["Write", { content: "export const value = 1;\n" }],
     ["MultiEdit", { edits: [{ old_string: "0", new_string: "1" }] }],
-  ])("%s of a source file is refused with the rule's message until code-comments and less-code are loaded", async (tool, input) => {
-    const path = sourceFile();
-    const write = () =>
-      answerGuard(call(tool, { file_path: path, ...input }), deps());
-
-    const before = await write();
-    expect(before?.hookSpecificOutput.permissionDecision).toBe("deny");
-    expect(reasonOf(before)).toBe(ruleRefusal(path));
-
-    await loadSkill("mimir-cc:code-comments");
-    const halfway = await write();
-    expect(halfway?.hookSpecificOutput.permissionDecision).toBe("deny");
-    expect(reasonOf(halfway)).toBe(
-      ruleRefusal(path, ["mimir-cc:code-comments"]),
-    );
-
-    await loadSkill("mimir-cc:less-code");
-    expect(await write()).toBeNull();
+  ])("%s of a source file needs no skill", async (tool, input) => {
+    expect(
+      await answerGuard(
+        call(tool, { file_path: sourceFile(), ...input }),
+        deps(),
+      ),
+    ).toBeNull();
   });
 
-  test("one refusal names both missing skills, and loading them lets the retried edit through", async () => {
-    const reason = reasonOf(await edit(sourceFile()));
-    expect(reason).toContain("code-comments");
-    expect(reason).toContain("less-code");
-    expect(reason).toMatch(/\bload\b/i);
-    expect(reason).toMatch(/\bretry\b/i);
-
-    await loadSkill("mimir-cc:code-comments");
-    await loadSkill("mimir-cc:less-code");
-    expect(await edit(sourceFile())).toBeNull();
-  });
-
-  test("with code-comments loaded the refusal names only less-code, says to load it and then retry the edit", async () => {
-    await loadSkill("mimir-cc:code-comments");
-    const reason = reasonOf(await edit(sourceFile()));
-    expect(reason).toContain("less-code");
-    expect(reason).not.toContain("code-comments");
-    expect(reason).toMatch(/\bload\b/i);
-    expect(reason).toMatch(/\bretry\b/i);
-  });
-
-  test("less-code does not let a test file through", async () => {
-    await loadSkill("mimir-cc:less-code");
+  test("another skill does not let a test file through", async () => {
+    await loadSkill("mimir-cc:refactor");
     expect(reasonOf(await edit(testFile()))).toBe(ruleRefusal(testFile()));
   });
 
@@ -164,14 +126,8 @@ describe("the main loop with no delegation active", () => {
   });
 
   test("a skill loaded by its bare name counts", async () => {
-    await loadSkill("code-comments");
-    await loadSkill("less-code");
-    expect(await edit(sourceFile())).toBeNull();
-  });
-
-  test("unit-testing does not let a source file through", async () => {
-    await loadSkill("mimir-cc:unit-testing");
-    expect(reasonOf(await edit(sourceFile()))).toBe(ruleRefusal(sourceFile()));
+    await loadSkill("unit-testing");
+    expect(await edit(testFile())).toBeNull();
   });
 
   test.each([
@@ -184,27 +140,18 @@ describe("the main loop with no delegation active", () => {
 
 describe("each loop keeps its own skills", () => {
   test("a skill the main loop loaded does not let a subagent's edit through", async () => {
-    await loadSourceSkills();
+    await loadSkill("mimir-cc:unit-testing");
 
-    expect(reasonOf(await edit(sourceFile(), GENERAL))).toBe(
-      ruleRefusal(sourceFile()),
+    expect(reasonOf(await edit(testFile(), GENERAL))).toBe(
+      ruleRefusal(testFile()),
     );
   });
 
   test("a skill a subagent loaded does not let the main loop's edit through", async () => {
-    await loadSourceSkills(GENERAL);
+    await loadSkill("mimir-cc:unit-testing", GENERAL);
 
-    expect(await edit(sourceFile(), GENERAL)).toBeNull();
-    expect(reasonOf(await edit(sourceFile()))).toBe(ruleRefusal(sourceFile()));
-  });
-
-  test("a subagent that is not one of Mimir's workers needs less-code for a source file", async () => {
-    await loadSkill("mimir-cc:code-comments", GENERAL);
-    expect(reasonOf(await edit(sourceFile(), GENERAL))).toBe(
-      ruleRefusal(sourceFile(), ["mimir-cc:code-comments"]),
-    );
-    await loadSkill("mimir-cc:less-code", GENERAL);
-    expect(await edit(sourceFile(), GENERAL)).toBeNull();
+    expect(await edit(testFile(), GENERAL)).toBeNull();
+    expect(reasonOf(await edit(testFile()))).toBe(ruleRefusal(testFile()));
   });
 
   test("a skill one subagent loaded does not let another's edit through", async () => {
@@ -228,10 +175,6 @@ describe("Mimir's workers", () => {
   const IMPL = { agent_id: "impl-1", agent_type: "mimir-cc:mimir-impl" };
   const TEST = { agent_id: "test-1", agent_type: "mimir-cc:mimir-test" };
   const REVIEW = { agent_id: "review-1", agent_type: "mimir-cc:mimir-review" };
-
-  test("an impl worker edits a source file without loading code-comments or less-code", async () => {
-    expect(await edit(sourceFile(), IMPL)).toBeNull();
-  });
 
   test("a test worker edits a test file without loading unit-testing", async () => {
     expect(await edit(testFile(), TEST)).toBeNull();
@@ -278,13 +221,6 @@ describe("Mimir's workers in a task marked as a refactor", () => {
     expect(await edit(sourceFile(), IMPL)).toBeNull();
   });
 
-  test("the impl worker is not asked for code-comments or less-code, which are preloaded", async () => {
-    await startTask(true);
-    const reason = reasonOf(await edit(sourceFile(), IMPL));
-    expect(reason).not.toContain("code-comments");
-    expect(reason).not.toContain("less-code");
-  });
-
   test("refactor loaded by another loop does not let the impl worker through", async () => {
     await startTask(true);
     await loadSkill("mimir-cc:refactor");
@@ -328,15 +264,15 @@ describe("the coordinator in an active delegation", () => {
     await writeCoordinatorState(SESSION, { active: true, planFile });
   });
 
-  test("editing a source file is refused as the coordinator's, not as a missing skill", async () => {
-    const reason = reasonOf(await edit(sourceFile()));
+  test("editing a test file is refused as the coordinator's, not as a missing skill", async () => {
+    const reason = reasonOf(await edit(testFile()));
     expect(reason).toContain(COORDINATOR_REFUSAL);
-    expect(reason).not.toBe(ruleRefusal(sourceFile()));
+    expect(reason).not.toBe(ruleRefusal(testFile()));
   });
 
-  test("editing a source file stays refused once code-comments and less-code are loaded", async () => {
-    await loadSourceSkills();
-    expect(reasonOf(await edit(sourceFile()))).toContain(COORDINATOR_REFUSAL);
+  test("editing a test file stays refused once unit-testing is loaded", async () => {
+    await loadSkill("mimir-cc:unit-testing");
+    expect(reasonOf(await edit(testFile()))).toContain(COORDINATOR_REFUSAL);
   });
 
   test("its plan file is edited without loading a skill", async () => {

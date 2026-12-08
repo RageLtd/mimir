@@ -1,0 +1,10 @@
+id = "mimir-speculative-code"
+event = "file"
+severity = "nudge"
+message = "This comment says the code is here for a need that has not arrived. Write what this case needs and nothing for the next one: remove what no requirement or test asks for."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?://|#|\*)[^\n]*(?i:for future use|future[- ]proof|in case (?:we|you|someone)\b[^\n]*\b(?:need|want)|(?:may|might) (?:be )?need(?:ed)? (?:it )?(?:later|someday|in (?:the )?future)|reserved for|placeholder for|extensib|extension point)'

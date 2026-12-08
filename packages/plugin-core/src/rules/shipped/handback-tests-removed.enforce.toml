@@ -1,0 +1,10 @@
+id = "mimir-handback-tests-removed"
+event = "stop"
+message = "Less code: the change removes whole tests. Say in your report which tests went and what they covered."
+
+# One run of removed lines that opens with a test declaration and ends on a
+# closing brace, or for Python goes on into an indented body.
+[[conditions]]
+field = "removed_lines"
+operator = "regex_match"
+pattern = '(?:^|\n)[ \t]*(?:(?:test|it|describe)(?:\.\w+)*\(|#\[(?:\w+::)?test\]|func Test\w+)[^\n]*(?:\n(?!@@)[^\n]*)*?\n[ \t]*[})]+;?[ \t]*(?=\n|$)|(?:^|\n)[ \t]*def test_\w+[^\n]*\n(?!@@)[ \t]+\S'
