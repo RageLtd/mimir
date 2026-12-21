@@ -72,7 +72,11 @@ describe("review", () => {
       guardDecision(ctx("review", "Read", { file_path: "src/a.ts" })).allow,
     ).toBe(true);
     expect(
-      guardDecision(ctx("review", "Bash", { command: "git diff" })).allow,
+      guardDecision(ctx("review", "Bash", { command: "cat src/a.ts" })).allow,
+    ).toBe(true);
+    // Workers get no git (decision-worker-shell.test.ts); the coordinator does.
+    expect(
+      guardDecision(ctx("coordinator", "Bash", { command: "git diff" })).allow,
     ).toBe(true);
   });
 });
@@ -165,19 +169,23 @@ describe("shell safety (every role)", () => {
     });
   }
 
-  test("ordinary git is allowed", () => {
+  test("ordinary git is allowed for the coordinator", () => {
+    // Workers get no git at all (decision-worker-shell.test.ts).
     for (const command of [
       "git status",
       "git diff --stat",
-      "git commit -m 'x'",
       "git branch feature",
       "git reset HEAD file.ts",
       "git stash",
       "git log --grep push",
-      "git commit -m 'push the button'",
       "git --no-pager diff",
+      "git commit -m 'x'",
+      "git commit -m 'push the button'",
     ]) {
-      expect(guardDecision(ctx("impl", "Bash", { command })).allow).toBe(true);
+      expect({
+        command,
+        allow: guardDecision(ctx("coordinator", "Bash", { command })).allow,
+      }).toEqual({ command, allow: true });
     }
   });
 
@@ -247,6 +255,112 @@ describe("shell safety (every role)", () => {
         }),
       ).allow,
     ).toBe(true);
+  });
+});
+
+describe("allowing a test-file deletion is the coordinator's call", () => {
+  const grants = [
+    "mimir-cc delegate allow-deletion src/a.test.ts",
+    "~/.local/bin/mimir-cc delegate allow-deletion a_test.go b_test.go",
+    "cd /work/repo && mimir-cc delegate allow-deletion a_test.go",
+    "bun packages/cc-plugin/src/cli.ts delegate allow-deletion a_test.go",
+  ];
+
+  for (const role of ["impl", "test", "review"] satisfies GuardRole[]) {
+    test(`${role}: running delegate allow-deletion from its shell is denied`, () => {
+      for (const command of grants) {
+        const d = guardDecision(ctx(role, "Bash", { command }));
+        expect(d.allow).toBe(false);
+        expect(reasonOf(d)).toContain("Role guard");
+      }
+    });
+  }
+
+  test("the coordinator's own call is allowed", () => {
+    for (const command of grants) {
+      expect(
+        guardDecision(
+          ctx(
+            "coordinator",
+            "Bash",
+            { command },
+            { planFile: "/work/repo/plan.md", planFileExists: true },
+          ),
+        ).allow,
+      ).toBe(true);
+    }
+  });
+});
+
+describe("allowing a test file to lose assertions is the coordinator's call", () => {
+  const grants = [
+    "mimir-cc delegate allow-removal src/a.test.ts",
+    "~/.local/bin/mimir-cc delegate allow-removal a_test.go b_test.go",
+    "cd /work/repo && mimir-cc delegate allow-removal a_test.go",
+    "bun packages/cc-plugin/src/cli.ts delegate allow-removal a_test.go",
+  ];
+
+  for (const role of ["impl", "test", "review"] satisfies GuardRole[]) {
+    test(`${role}: running delegate allow-removal from its shell is denied with the STATUS: question advice`, () => {
+      for (const command of grants) {
+        const d = guardDecision(ctx(role, "Bash", { command }));
+        expect(d.allow).toBe(false);
+        expect(reasonOf(d)).toContain("Role guard");
+        expect(reasonOf(d)).toContain("STATUS: question");
+      }
+    });
+  }
+
+  test("the coordinator's own call is allowed", () => {
+    for (const command of grants) {
+      expect(
+        guardDecision(
+          ctx(
+            "coordinator",
+            "Bash",
+            { command },
+            { planFile: "/work/repo/plan.md", planFileExists: true },
+          ),
+        ).allow,
+      ).toBe(true);
+    }
+  });
+});
+
+describe("starting a task is the coordinator's call", () => {
+  const starts = [
+    "mimir-cc delegate task",
+    "~/.local/bin/mimir-cc delegate task --refactor",
+    "cd /work/repo && mimir-cc delegate task",
+    "bun packages/cc-plugin/src/cli.ts delegate task refactor",
+  ];
+
+  for (const role of ["impl", "test", "review"] satisfies GuardRole[]) {
+    test(`${role}: running delegate task from its shell is denied`, () => {
+      for (const command of starts) {
+        const d = guardDecision(ctx(role, "Bash", { command }));
+        expect(d.allow).toBe(false);
+        expect(reasonOf(d)).toContain("Role guard");
+        expect(reasonOf(d)).toMatch(
+          /starting a task is the coordinator's call/i,
+        );
+      }
+    });
+  }
+
+  test("the coordinator's own call is allowed", () => {
+    for (const command of starts) {
+      expect(
+        guardDecision(
+          ctx(
+            "coordinator",
+            "Bash",
+            { command },
+            { planFile: "/work/repo/plan.md", planFileExists: true },
+          ),
+        ).allow,
+      ).toBe(true);
+    }
   });
 });
 

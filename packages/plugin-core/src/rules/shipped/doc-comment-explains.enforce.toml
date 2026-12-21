@@ -1,0 +1,10 @@
+id = "mimir-doc-comment-explains"
+event = "file"
+severity = "nudge"
+message = "This doc comment explains how the code works or why it was built this way. A doc comment says what a caller must know and the signature does not show. Put a reason beside the line it explains, and the account of a decision in the commit message."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?:^|\n)[ \t]*(?:///[^\n]*|/\*\*(?:(?!\*/)[\s\S])*?)(?i:\b(?:because|internally|under the hood|works by|implementation detail|implemented (?:as|with|using|by)|historically|originally|the reason|this is why|we (?:use|need|do|have|want|chose|decided))\b)'

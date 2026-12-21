@@ -1,7 +1,7 @@
 {
   "name": "@mimir/oc-plugin",
   "license": "SEE LICENSE IN LICENSE",
-  "version": "1.11.0",
+  "version": "1.19.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/RageLtd/mimir.git",
@@ -11,8 +11,8 @@
   "module": "dist/mimir-oc.ts",
   "devDependencies": {
     "@mimir/plugin-core": "workspace:*",
-    "@opencode/ai": "^2.0.24",
-    "@opencode/plugin": "^2.0.24"
+    "@opencode/ai": "^2.2.7",
+    "@opencode/plugin": "^2.2.7"
   },
   "exports": {
     ".": "./dist/mimir-oc.ts",
@@ -34,6 +34,7 @@
   },
   "scripts": {
     "build": "bun build src/index.ts --outfile dist/mimir-oc.ts --target bun --minify",
+    "delegate:render": "bun scripts/render-delegate.ts",
     "test": "bun test --parallel src"
   },
   "type": "module"

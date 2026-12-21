@@ -10,11 +10,12 @@
  * endpoints alike. No key required for local endpoints.
  *
  * Failure contract mirrors MIM-74's hard rule transitively: extraction
- * failure returns [] — memories just don't get extracted this turn; the
- * transcript watermark stays put so the next turn retries.
+ * failure returns null — memories just don't get extracted this turn; the
+ * transcript watermark stays put so the next turn retries. [] is an honest
+ * "nothing worth keeping".
  */
 
-import { attempt } from "../result";
+import { attempt, attemptSync } from "../result";
 
 /** User-chosen extraction endpoint. */
 export type ExtractionConfig = {
@@ -69,7 +70,11 @@ Output:
 Output format: ["memory 1", "memory 2", ...]
 Return [] only if there is genuinely nothing technical or factual to extract.`;
 
-const EXTRACTION_MAX_TOKENS = 2048;
+/**
+ * A local reasoning model spends this on thinking before it answers: at
+ * 2048 it thought the whole limit away and returned no content.
+ */
+const EXTRACTION_MAX_TOKENS = 16_384;
 const EXTRACTION_TIMEOUT_MS = 60_000;
 const EXTRACTION_TEMPERATURE = 0.1;
 
@@ -79,24 +84,21 @@ const logErr = (msg: string) => {
 
 /** OpenAI Chat Completions response — serialisation boundary. */
 type ChatCompletionResponse = {
-  choices?: { message?: { content?: string } }[];
+  choices?: { finish_reason?: string; message?: { content?: string } }[];
+};
+
+type ChatOptions = {
+  readonly system: string;
+  readonly user: string;
+  readonly maxTokens: number;
+  readonly timeoutMs: number;
 };
 
 /**
- * One OpenAI-compatible chat completion against the user-chosen endpoint.
- * Shared by extraction and summarization (brain/summarize.ts) so the
- * transport, auth, and error behavior can't drift between the two.
- * Null on any failure.
+ * One OpenAI-compatible chat completion against the user-chosen endpoint:
+ * its content, or the reason there is none — for a caller that logs why.
  */
-export const completeChat = async (
-  config: ExtractionConfig,
-  opts: {
-    readonly system: string;
-    readonly user: string;
-    readonly maxTokens: number;
-    readonly timeoutMs: number;
-  },
-) => {
+const requestChat = async (config: ExtractionConfig, opts: ChatOptions) => {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -128,47 +130,81 @@ export const completeChat = async (
   });
 
   if (err) {
-    logErr(`completion failed: ${err.message}`);
-    return null;
+    return { content: null, reason: `completion failed: ${err.message}` };
   }
-  const content = res.choices?.[0]?.message?.content?.trim();
+  const choice = res.choices?.[0];
+  const content = choice?.message?.content?.trim();
   if (!content) {
-    logErr("completion returned empty content");
-    return null;
+    // `length` here is a model that spent its whole limit reasoning.
+    return {
+      content: null,
+      reason: `completion returned empty content (finish_reason: ${choice?.finish_reason ?? "none"})`,
+    };
   }
+  return { content, reason: null };
+};
+
+/**
+ * `requestChat` as extraction and summarization (brain/summarize.ts) share
+ * it, so the transport, auth, and error behavior can't drift between the
+ * two. Null on any failure, its reason on stderr.
+ */
+export const completeChat = async (
+  config: ExtractionConfig,
+  opts: ChatOptions,
+) => {
+  const { content, reason } = await requestChat(config, opts);
+  if (reason !== null) logErr(reason);
   return content;
 };
 
-const completeExtraction = (
+/**
+ * A completion one leg needs, transport-agnostic: the BYOK path runs it
+ * through completeChat, the cc-plugin path hands it to the host's model.
+ */
+export type CompletionRequest = {
+  readonly system: string;
+  readonly prompt: string;
+  readonly maxTokens: number;
+};
+
+// A prepare step yields one of these. Built through helpers rather than
+// inline literals so the inferred union stays discriminable with `in`
+// (TS normalizes a union of fresh literals, adding `?: undefined` keys).
+export const skipLeg = (skipped: string) => ({ skipped });
+export const requestLeg = (request: CompletionRequest) => ({ request });
+
+const extractionRequest = (conversationText: string) => ({
+  system: EXTRACTION_SYSTEM_PROMPT,
+  prompt: conversationText,
+  maxTokens: EXTRACTION_MAX_TOKENS,
+});
+
+const chatOptions = (request: CompletionRequest, timeoutMs: number) =>
+  ({
+    system: request.system,
+    user: request.prompt,
+    maxTokens: request.maxTokens,
+    timeoutMs,
+  }) satisfies ChatOptions;
+
+/** Run a prepared request against the user-chosen endpoint. */
+export const completeRequest = (
   config: ExtractionConfig,
-  conversationText: string,
-) =>
-  completeChat(config, {
-    system: EXTRACTION_SYSTEM_PROMPT,
-    user: conversationText,
-    maxTokens: EXTRACTION_MAX_TOKENS,
-    timeoutMs: EXTRACTION_TIMEOUT_MS,
-  });
+  request: CompletionRequest,
+  timeoutMs: number,
+) => completeChat(config, chatOptions(request, timeoutMs));
 
 /**
- * Extract memory strings from conversation text. NULL means transport or
- * parse FAILURE (callers keep their watermark and retry next turn); an
- * empty array is an honest "nothing worth keeping".
+ * Parse an extraction completion into memory strings. NULL is a parse
+ * FAILURE (not JSON, or not a string array); [] is an honest "nothing".
  */
-export const extractMemories = async (
-  config: ExtractionConfig,
-  conversationText: string,
-) => {
-  if (!conversationText.trim()) return [];
-
-  const content = await completeExtraction(config, conversationText);
-  if (content === null) return null;
-
-  const [parseErr, memories] = await attempt(async () => {
-    // Models fond of markdown wrap the array in ```json fences.
-    const cleaned = content.replace(/```json\n?|```/g, "").trim();
-    return JSON.parse(cleaned) as unknown;
-  });
+export const parseExtraction = (content: string) => {
+  // Models fond of markdown wrap the array in ```json fences.
+  const cleaned = content.replace(/```json\n?|```/g, "").trim();
+  const [parseErr, memories] = attemptSync(
+    () => JSON.parse(cleaned) as unknown,
+  );
 
   if (
     parseErr ||
@@ -183,6 +219,26 @@ export const extractMemories = async (
   return memories;
 };
 
+/**
+ * Extract memory strings from conversation text. NULL means transport or
+ * parse FAILURE (callers keep their watermark and retry next turn); an
+ * empty array is an honest "nothing worth keeping".
+ */
+export const extractMemories = async (
+  config: ExtractionConfig,
+  conversationText: string,
+) => {
+  if (!conversationText.trim()) return [];
+
+  const content = await completeRequest(
+    config,
+    extractionRequest(conversationText),
+    EXTRACTION_TIMEOUT_MS,
+  );
+  if (content === null) return null;
+  return parseExtraction(content);
+};
+
 // ── Conversation rendering: parity port of server goldfish/memory.ts
 //    buildExtractionText + its gates ──
 
@@ -193,10 +249,21 @@ export type ConversationMessage = {
   readonly content: unknown;
 };
 
-const EXTRACTION_MAX_CHARS = 4000;
+/**
+ * Rendered conversation handed to a configured endpoint. Small on purpose:
+ * a local reasoning model spends EXTRACTION_MAX_TOKENS on thinking as well
+ * as on its answer, and past roughly 12k chars of prompt it thinks the
+ * limit away and answers nothing. A caller with a roomier model passes its
+ * own budget.
+ */
+export const EXTRACTION_MAX_CHARS = 4000;
 const MIN_USER_TURNS = 2;
 const MIN_TEXT_CHARS = 200;
 const MIN_ASSISTANT_CHARS = 20;
+/** Less budget than this is left empty rather than filled with a fragment. */
+const MIN_TRUNCATED_CHARS = 80;
+/** One assistant message takes at most this fraction (1/n) of the budget. */
+const ASSISTANT_SHARE = 2;
 
 /** Text parts only — port of message-utils modelContentToString. */
 export const contentToString = (content: unknown) => {
@@ -214,8 +281,22 @@ export const contentToString = (content: unknown) => {
     .join("\n");
 };
 
-/** Last message untruncated, fill backward within the char budget.
- *  Shared renderer — extraction uses the 4000-char parity budget,
+const cut = (line: string, room: number) => `${line.slice(0, room - 1)}…`;
+
+/** A message as its line. An assistant's is cut to its share of the
+ *  budget: a long reply would otherwise crowd out the prompt it answers,
+ *  and the prompt is where the developer's decisions are. */
+const lineOf = (msg: ConversationMessage, maxChars: number) => {
+  const line = `${msg.role}: ${contentToString(msg.content)}`;
+  const share = Math.floor(maxChars / ASSISTANT_SHARE);
+  return msg.role === "assistant" && line.length > share
+    ? cut(line, share)
+    : line;
+};
+
+/** Last message first, fill backward within the char budget; the message
+ *  that overflows it is cut to fit and nothing earlier is read.
+ *  Shared renderer — extraction uses EXTRACTION_MAX_CHARS,
  *  summarization (brain/summarize.ts) a much larger one. */
 export const renderConversation = (
   messages: readonly ConversationMessage[],
@@ -233,59 +314,111 @@ export const renderConversation = (
 
   const lastMsg = filtered.at(-1);
   if (!lastMsg) return "";
-  const lastLine = `${lastMsg.role}: ${contentToString(lastMsg.content)}`;
+  const fullLast = lineOf(lastMsg, maxChars);
+  const lastLine =
+    fullLast.length > maxChars ? cut(fullLast, maxChars) : fullLast;
   const lines: string[] = [lastLine];
   let totalChars = lastLine.length;
 
   for (let i = filtered.length - 2; i >= 0; i--) {
     const msg = filtered[i];
     if (!msg) continue;
-    const line = `${msg.role}: ${contentToString(msg.content)}`;
-    if (totalChars + line.length > maxChars) break;
+    const line = lineOf(msg, maxChars);
+    // The "\n" that joins this line to the next counts against the budget.
+    const room = maxChars - totalChars - 1;
+    if (line.length > room) {
+      // Cut to what is left: dropped whole, one long message would hide
+      // itself and everything said before it.
+      if (room >= MIN_TRUNCATED_CHARS) {
+        lines.unshift(cut(line, room));
+      }
+      break;
+    }
     lines.unshift(line);
-    totalChars += line.length;
+    totalChars += line.length + 1;
   }
 
   return lines.join("\n");
 };
 
-export const buildExtractionText = (messages: readonly ConversationMessage[]) =>
-  renderConversation(messages, EXTRACTION_MAX_CHARS);
+export const buildExtractionText = (
+  messages: readonly ConversationMessage[],
+  maxChars = EXTRACTION_MAX_CHARS,
+) => renderConversation(messages, maxChars);
+
+export type ExtractionOptions = {
+  /** Render budget; a configured endpoint's by default. */
+  readonly maxChars?: number;
+  /**
+   * The window's last reading: compaction is about to discard it. The
+   * two-user-turn gate waits for more conversation, and none is coming.
+   */
+  readonly closing?: boolean;
+};
 
 /**
- * Full pipeline: gate → render → extract. Server-parity gates: fewer than
- * two user turns or under 200 rendered chars skip extraction (skips are
- * SUCCESS — the caller advances its watermark). `ok: false` is transport
- * failure — keep the watermark, retry next turn. Discriminants are
- * `as const` so the inferred union discriminates without an annotation.
+ * Gate → render. Fewer than two user turns (unless `closing`) or under
+ * 200 rendered chars skip extraction: a skip is not a failure, and the
+ * caller decides whether to carry the delta or settle it. Otherwise the
+ * request to complete.
  */
-export const extractFromConversation = async (
-  config: ExtractionConfig,
+export const prepareExtraction = (
   messages: readonly ConversationMessage[],
+  { maxChars = EXTRACTION_MAX_CHARS, closing = false }: ExtractionOptions = {},
 ) => {
   const userTurns = messages.filter(
     (m) => m.role === "user" && contentToString(m.content),
   ).length;
-  if (userTurns < MIN_USER_TURNS) {
-    return {
-      ok: true as const,
-      memories: [] as string[],
-      skipped: "fewer than 2 user turns",
-    };
+  if (!closing && userTurns < MIN_USER_TURNS) {
+    return skipLeg("fewer than 2 user turns");
   }
 
-  const text = buildExtractionText(messages);
+  const text = buildExtractionText(messages, maxChars);
   if (text.length < MIN_TEXT_CHARS) {
+    return skipLeg("conversation too short");
+  }
+
+  return requestLeg(extractionRequest(text));
+};
+
+/**
+ * Full pipeline: prepare → complete → parse. `ok: false` is transport or
+ * parse failure — keep the watermark, retry next turn — and carries its
+ * `reason` for the caller's log. Discriminants are `as const` so the
+ * inferred union discriminates without an annotation.
+ */
+export const extractFromConversation = async (
+  config: ExtractionConfig,
+  messages: readonly ConversationMessage[],
+  options: ExtractionOptions = {},
+) => {
+  const prepared = prepareExtraction(messages, options);
+  if ("skipped" in prepared) {
     return {
       ok: true as const,
       memories: [] as string[],
-      skipped: "conversation too short",
+      skipped: prepared.skipped,
     };
   }
 
-  const memories = await extractMemories(config, text);
+  const failed = (reason: string) => ({
+    ok: false as const,
+    memories: null,
+    skipped: null,
+    reason,
+  });
+  const { content, reason } = await requestChat(
+    config,
+    chatOptions(prepared.request, EXTRACTION_TIMEOUT_MS),
+  );
+  if (content === null) {
+    logErr(reason);
+    return failed(reason);
+  }
+  // parseExtraction writes its own detail to stderr.
+  const memories = parseExtraction(content);
   if (memories === null) {
-    return { ok: false as const, memories: null, skipped: null };
+    return failed("completion is not a JSON array of strings");
   }
   return { ok: true as const, memories, skipped: null };
 };

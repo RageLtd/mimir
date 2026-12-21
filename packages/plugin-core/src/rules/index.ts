@@ -7,10 +7,12 @@
  */
 
 export { formatBlock, formatFindings, formatLoadErrors } from "./format";
+export { handbackQuestions } from "./handback";
 export {
   mergeVerdicts,
   type PreToolUseOutput,
   preToolUseOutput,
+  stopOutput,
 } from "./hook-output";
 export { loadRules } from "./loader";
 export {
@@ -29,6 +31,7 @@ export {
   runAndPartition,
   runRules,
 } from "./runner";
+export { writeShippedRules } from "./shipped";
 export {
   conventionFor,
   isTestFile,

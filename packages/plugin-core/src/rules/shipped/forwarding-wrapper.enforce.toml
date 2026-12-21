@@ -1,0 +1,10 @@
+id = "mimir-forwarding-wrapper"
+event = "file"
+severity = "nudge"
+message = "This function only calls another one. It is a second name for the same thing: call the other function where this one is used."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '\b(?:const|let)\s+\w+\s*=\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*=>\s*(?:(?:await\s+)?[\w.]+\([^()]*\)\s*(?:;|\n|$)|\{\s*(?:return\s+)?(?:await\s+)?[\w.]+\([^()]*\)\s*;?\s*\})|\bfunction\s+\w+\s*\([^()]*\)[^{;]*\{\s*(?:return\s+)?(?:await\s+)?[\w.]+\([^()]*\)\s*;?\s*\}|\bfn\s+\w+\s*(?:<[^>]*>)?\([^()]*\)[^{;]*\{\s*(?:return\s+)?[\w.:]+\([^()]*\)(?:\.await)?\s*;?\s*\}|\bdef\s+\w+\([^()]*\)[^:\n]*:\s*\n\s+return\s+(?:await\s+)?[\w.]+\([^()]*\)\s*(?=\n|$)'

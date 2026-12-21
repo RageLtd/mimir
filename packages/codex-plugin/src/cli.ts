@@ -16,6 +16,8 @@
  *                            on Bash read commands.
  *   reindex [--worker ...]   PostToolUse hook on apply_patch.
  *   persist                  Stop hook: distill the rollout delta locally.
+ *   handback                 Stop hook: questions to answer before work is
+ *                            reported as done.
  *   precompact               PreCompact hook: pre-discard persistence.
  *   session-start            SessionStart hook: full project re-index.
  *   user-memory-mcp          Stdio MCP server for local memory tools.
@@ -30,6 +32,7 @@ import { runLogMcp } from "@mimir/plugin-core/mcp/logs-server";
 import { runSyncCommand } from "@mimir/plugin-core/sync/cli";
 import { runBackfillCommand } from "./backfill-command";
 import { runFileContextHook } from "./file-context-hook";
+import { runHandbackHook } from "./handback-hook";
 import { runHygieneCommand } from "./hygiene-command";
 import { flushLogs } from "./logger";
 import { runPersistHook } from "./persist-hook";
@@ -59,6 +62,7 @@ const USAGE = [
   "  file-context            PreToolUse hook: cartographer + memory injection.",
   "  reindex                 PostToolUse hook (reads stdin).",
   "  persist                 Stop hook: distill rollout delta to the local brain.",
+  "  handback                Stop hook: questions to answer before work is reported as done.",
   "  precompact              PreCompact hook: pre-discard persistence.",
   "  session-start           SessionStart hook: full project re-index (replace mode).",
   "  user-memory-mcp         Stdio MCP server for local memory tools.",
@@ -100,6 +104,9 @@ const dispatch = async (argv: readonly string[]): Promise<number> => {
     case "persist":
       return runPersistHook();
 
+    case "handback":
+      return runHandbackHook();
+
     case "precompact":
       return runPreCompactHook();
 
@@ -123,8 +130,7 @@ const dispatch = async (argv: readonly string[]): Promise<number> => {
 
     case "keys":
       // Shared editor-agnostic implementation (plugin-core) — the same
-      // ceremonies are reachable from mimir-cc, mimir-acp, and the oc
-      // wrapper.
+      // ceremonies are reachable from mimir-cc and the oc wrapper.
       return runKeysCommand(rest);
 
     case "sync":

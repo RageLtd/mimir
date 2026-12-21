@@ -1,0 +1,13 @@
+id = "mimir-handback-less-code"
+event = "stop"
+message = '''
+Less code:
+- Does any logic that was meant to go still run behind a new condition, flag or fallback?
+- Is there an abstraction with one use, or a check for something that cannot occur?
+- Which requirement or test needs each added function, parameter and option? Revert what nothing needs.
+- Where code was removed, did its callers, configuration, tests and documentation go with it?'''
+
+[[conditions]]
+field = "changed_files"
+operator = "regex_match"
+pattern = '\.(?:[cm]?[jt]sx?|go|rs|py|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|scala|ex|exs|zig|lua|sh)"?(?:\n|$)'

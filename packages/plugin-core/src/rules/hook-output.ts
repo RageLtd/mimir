@@ -1,5 +1,5 @@
 /**
- * PreToolUse hook output for hosts that speak Claude Code's hook
+ * PreToolUse and Stop hook output for hosts that speak Claude Code's hook
  * protocol (Claude Code itself, and Codex, whose hooks are a port).
  *
  * A blocking verdict becomes `permissionDecision: "deny"` with the
@@ -7,6 +7,7 @@
  * Null when the call is clean so the adapter can stay silent.
  */
 
+import { handbackQuestions } from "./handback";
 import type { RuleVerdict } from "./runner";
 
 export type PreToolUseOutput = {
@@ -38,6 +39,25 @@ export const preToolUseOutput = (verdict: RuleVerdict) => {
     } satisfies PreToolUseOutput;
   }
   return null;
+};
+
+/**
+ * What a Stop hook answers: a block carrying the hand-back questions, which
+ * the host gives the model as its reason to go on, or null to let it stop.
+ */
+export const stopOutput = async (input: {
+  readonly session_id?: string;
+  readonly cwd?: string;
+  /** True when the turn is already going on because a Stop hook blocked. */
+  readonly stop_hook_active?: boolean;
+}) => {
+  if (!input.session_id || !input.cwd) return null;
+  const reason = await handbackQuestions({
+    projectPath: input.cwd,
+    sessionId: input.session_id,
+    answered: input.stop_hook_active === true,
+  });
+  return reason ? { decision: "block" as const, reason } : null;
 };
 
 /** Combine per-call verdicts (a multi-file patch) into one. */

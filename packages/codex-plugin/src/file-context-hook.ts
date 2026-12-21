@@ -20,13 +20,17 @@
  */
 
 import { mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { createEmbedQuery } from "@mimir/plugin-core/brain/embedder";
-import { buildLocalFileInfo } from "@mimir/plugin-core/cartographer/file-context";
+import { dirname, join, relative, resolve } from "node:path";
 import {
-  getOrResolveProjectId,
-  toProjectRelative,
+  fileContextSummary,
+  lookupFileInfo,
+  renderFileContext,
+} from "@mimir/plugin-core/cartographer/file-context-render";
+import {
+  isInsideProject,
+  resolveProjectRoot,
 } from "@mimir/plugin-core/project";
+import { activeProjectId } from "@mimir/plugin-core/project/active";
 import { attempt } from "@mimir/plugin-core/result";
 import {
   formatScopedRules,
@@ -47,34 +51,6 @@ type HookInput = {
   readonly tool_name?: string;
   readonly tool_input?: unknown;
   readonly cwd?: string;
-};
-
-type Symbol = {
-  readonly kind: string;
-  readonly name: string;
-  readonly line: number;
-};
-
-type ImportEntry = { readonly target: string; readonly specifier: string };
-type DependentEntry = { readonly source: string; readonly specifier: string };
-
-type FileInfoResponse = {
-  readonly contentHash?: string;
-  readonly symbols?: readonly Symbol[];
-  readonly imports?: readonly ImportEntry[];
-  readonly dependents?: readonly DependentEntry[];
-  readonly memories?: string | null;
-  readonly memoryCount?: number;
-};
-
-/**
- * Memory count for the summary line. Prefers the index's memoryCount;
- * falls back to counting top-level bullets in the formatted string.
- */
-export const countMemories = (info: FileInfoResponse) => {
-  if (typeof info.memoryCount === "number") return info.memoryCount;
-  if (!info.memories) return 0;
-  return info.memories.split("\n").filter((l) => l.startsWith("- ")).length;
 };
 
 type DedupCache = Record<string, string>;
@@ -127,11 +103,11 @@ const writeScopedSeen = async (sessionId: string, seen: Set<string>) => {
  * called only after the injection is actually emitted.
  */
 const scopedRulesInjection = async (
-  cwd: string,
+  projectRoot: string,
   relativeFilePath: string,
   sessionId: string,
 ) => {
-  const entries = await readProjectRules(cwd, {
+  const entries = await readProjectRules(projectRoot, {
     includeRootFiles: false,
     log,
   }).catch((err: unknown) => {
@@ -153,66 +129,6 @@ const scopedRulesInjection = async (
   };
 };
 
-const localFileInfo = async (
-  rootPath: string,
-  filePath: string,
-  projectId: string | null,
-) => {
-  const [err, info] = await attempt(() =>
-    buildLocalFileInfo({
-      rootPath,
-      filePath,
-      projectId,
-      // MIM-85 vector leg; cold/absent embedder degrades to FTS-only.
-      embedQuery: createEmbedQuery(),
-    }),
-  );
-  if (err) {
-    log.warn("local file-info failed", { filePath, error: err.message });
-    return null;
-  }
-  const payload: FileInfoResponse = info;
-  return payload;
-};
-
-const renderSymbols = (symbols: readonly Symbol[]) => {
-  if (symbols.length === 0) return "";
-  const lines = symbols.map((s) => `- ${s.kind} ${s.name} (line ${s.line})`);
-  return `<symbols>\n${lines.join("\n")}\n</symbols>`;
-};
-
-const renderImports = (imports: readonly ImportEntry[]) => {
-  if (imports.length === 0) return "";
-  const lines = imports.map((i) =>
-    i.specifier && i.specifier !== i.target
-      ? `- ${i.specifier} → ${i.target}`
-      : `- ${i.target}`,
-  );
-  return `<imports>\n${lines.join("\n")}\n</imports>`;
-};
-
-const renderDependents = (dependents: readonly DependentEntry[]) => {
-  if (dependents.length === 0) return "";
-  const lines = dependents.map((d) => `- ${d.source}`);
-  return `<dependents>\n${lines.join("\n")}\n</dependents>`;
-};
-
-const renderMemories = (memories: string | null | undefined) => {
-  if (!memories || memories.length === 0) return "";
-  return `<memories>\n${memories}\n</memories>`;
-};
-
-const buildBlock = (filePath: string, info: FileInfoResponse) => {
-  const sections = [
-    renderSymbols(info.symbols ?? []),
-    renderImports(info.imports ?? []),
-    renderDependents(info.dependents ?? []),
-    renderMemories(info.memories),
-  ].filter((s) => s.length > 0);
-  if (sections.length === 0) return "";
-  return `<file_context path="${filePath}">\n${sections.join("\n\n")}\n</file_context>`;
-};
-
 const emitInjection = (block: string, summary: string) => {
   process.stdout.write(
     JSON.stringify({
@@ -223,6 +139,24 @@ const emitInjection = (block: string, summary: string) => {
       systemMessage: summary,
     }),
   );
+};
+
+/**
+ * Root-relative key for a Bash read. The command's argument is relative
+ * to the session cwd (which follows `cd`), so resolve it there first;
+ * cart rows, scoped rules and the dedup cache all key on the root-relative
+ * form. Null when the read lies outside the root — reindex skips those
+ * too, so there is nothing indexed to inject.
+ */
+export const projectRelativeReadPath = (
+  cwd: string,
+  projectRoot: string,
+  filePath: string,
+) => {
+  const absolute = resolve(cwd, filePath);
+  return isInsideProject(projectRoot, absolute)
+    ? relative(projectRoot, absolute)
+    : null;
 };
 
 /**
@@ -242,6 +176,22 @@ export const runFileContextHook = async () => {
 
   const sessionId = input.session_id ?? "default";
   const cwd = input.cwd ?? process.cwd();
+  // The session cwd follows Bash `cd`; cart rows and project rules key on
+  // the repository root.
+  const projectRoot = await resolveProjectRoot(cwd);
+
+  // Cart rows store project-relative paths. Query by the same
+  // representation or every lookup misses; the dedup cache key and the
+  // scoped-rule match use the relative form too.
+  const relativeFilePath = projectRelativeReadPath(cwd, projectRoot, filePath);
+  if (relativeFilePath === null) {
+    log.debug("read outside the project root — skipping file-context", {
+      filePath,
+      cwd,
+      projectRoot,
+    });
+    return 0;
+  }
 
   const config = await readConfig();
   if (!config) {
@@ -249,25 +199,21 @@ export const runFileContextHook = async () => {
     return 0;
   }
 
-  // Resolve cwd → project UUID (disk-cached after the first hook of a
-  // session). Used only as the memory-scoring tiebreaker — the cart
-  // lookup itself is keyed by rootPath and needs no server at all.
-  const projectId = await getOrResolveProjectId(
-    config.serverUrl,
-    cwd,
-    config.apiKey,
-  ).catch(() => null);
-
-  // Cart rows store project-relative paths. Query by the same
-  // representation or every lookup misses; the dedup cache key uses the
-  // relative form too.
-  const relativeFilePath = toProjectRelative(cwd, filePath);
+  // Project id (disk-cached after the first hook of a session; keys on the
+  // repository root internally). Used only as the memory-scoring
+  // tiebreaker — the cart lookup itself is keyed by rootPath and needs no
+  // server at all.
+  const projectId = await activeProjectId(cwd, { config });
 
   // Scoped rules and cartographer context are independent legs; a hook
   // emits one JSON object, so both are computed first and emitted once.
-  const scoped = await scopedRulesInjection(cwd, relativeFilePath, sessionId);
+  const scoped = await scopedRulesInjection(
+    projectRoot,
+    relativeFilePath,
+    sessionId,
+  );
   const context = await fileContextInjection(
-    cwd,
+    projectRoot,
     filePath,
     relativeFilePath,
     projectId,
@@ -294,13 +240,18 @@ export const runFileContextHook = async () => {
  * hash was already injected this session, or the block is empty.
  */
 const fileContextInjection = async (
-  cwd: string,
+  projectRoot: string,
   filePath: string,
   relativeFilePath: string,
   projectId: string | null,
   sessionId: string,
 ) => {
-  const info = await localFileInfo(cwd, relativeFilePath, projectId);
+  const info = await lookupFileInfo({
+    rootPath: projectRoot,
+    filePath: relativeFilePath,
+    projectId,
+    log,
+  });
   if (!info) return null;
 
   // File not in cartographer index — no contentHash, nothing to inject.
@@ -322,7 +273,7 @@ const fileContextInjection = async (
     return null;
   }
 
-  const block = buildBlock(filePath, info);
+  const block = renderFileContext(filePath, info);
   if (block.length === 0) {
     log.debug("file-info returned empty context — skipping injection", {
       filePath,
@@ -330,12 +281,10 @@ const fileContextInjection = async (
     return null;
   }
 
-  const dependentCount = info.dependents?.length ?? 0;
-  const memoryCount = countMemories(info);
   const contentHash = info.contentHash;
   return {
     block,
-    summary: `↻ File context: ${dependentCount} dependents, ${memoryCount} memories`,
+    summary: fileContextSummary(info),
     commit: async () => {
       cache[relativeFilePath] = contentHash;
       await writeCache(sessionId, cache);
@@ -347,7 +296,7 @@ const fileContextInjection = async (
         contentHash,
         symbols: info.symbols?.length ?? 0,
         imports: info.imports?.length ?? 0,
-        dependents: dependentCount,
+        dependents: info.dependents?.length ?? 0,
         hasMemories: !!info.memories,
         blockChars: block.length,
       });

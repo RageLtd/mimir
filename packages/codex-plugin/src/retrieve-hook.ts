@@ -23,16 +23,11 @@
 
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { createEmbedQuery } from "@mimir/plugin-core/brain/embedder";
-import { retrieveLocalContext } from "@mimir/plugin-core/brain/retrieve";
-import { getOrResolveProjectId } from "@mimir/plugin-core/project";
-import { attempt } from "@mimir/plugin-core/result";
-import { readConfig } from "@mimir/plugin-core/shared-config";
 import {
-  createOrgReplica,
-  defaultOrgReplicaPath,
-} from "@mimir/plugin-core/store/org-replica";
-import { errMessage, mimirHome } from "@mimir/plugin-core/util";
+  promptContextOutput,
+  retrieveForPrompt,
+} from "@mimir/plugin-core/brain/retrieve-prompt";
+import { mimirHome } from "@mimir/plugin-core/util";
 import { readHookInput } from "./hook-input";
 import { createLogger } from "./logger";
 
@@ -55,22 +50,6 @@ const ensureMarker = async (sessionId: string) => {
   await mkdir(dirname(path), { recursive: true }).catch(() => undefined);
   await Bun.write(path, JSON.stringify({ initialized: Date.now() }));
   return false;
-};
-
-const emitInjection = (
-  block: string,
-  memoryCount: number,
-  summaryCount: number,
-) => {
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "UserPromptSubmit",
-        additionalContext: block,
-      },
-      systemMessage: `↻ Retrieved ${memoryCount} memories / ${summaryCount} summaries (local)`,
-    }),
-  );
 };
 
 /**
@@ -98,63 +77,18 @@ export const runRetrieveHook = async () => {
     return 0;
   }
 
-  const replicaPath =
-    process.env.MIMIR_ORG_REPLICA_DB ?? defaultOrgReplicaPath();
-  const [openErr, replica] = await attempt(async () =>
-    createOrgReplica(replicaPath),
-  );
-  if (openErr) {
-    log.warn("replica open failed — no injection", {
-      replicaPath,
-      error: openErr.message,
-    });
-    return 0;
-  }
-
-  // Project id for the scoring tiebreaker + playbook scope + the
-  // <active_project> prefix. Disk-cached after first resolution; the
-  // config/server is only consulted on a cache miss.
-  const config = await readConfig();
-  const projectId = config
-    ? await getOrResolveProjectId(config.serverUrl, cwd, config.apiKey).catch(
-        () => null,
-      )
-    : null;
-
-  const [retrieveErr, result] = await attempt(() =>
-    retrieveLocalContext(replica, prompt, {
-      projectId: projectId ?? undefined,
-      // MIM-85: local llama-server vector leg; null/cold → FTS-only turn.
-      embedQuery: createEmbedQuery(),
-    }),
-  );
-  replica.close();
-  if (retrieveErr) {
-    log.warn("local retrieval failed", { error: errMessage(retrieveErr) });
-    return 0;
-  }
-
-  if (result.contextBlock.length === 0) {
-    log.debug("empty retrieval — no memories or summaries to inject");
-    return 0;
-  }
-
-  // Prepend the project UUID so the model can pass it to MCP tools.
-  // Re-injected every turn so it survives compaction.
-  const projectPrefix = projectId
-    ? `<active_project id="${projectId}" />\n`
-    : "";
-  const contextBlock = `${projectPrefix}${result.contextBlock}`;
-
-  emitInjection(contextBlock, result.memoryCount, result.summaryCount);
-
-  log.info("retrieved context injected (local replica)", {
-    sessionId,
-    projectId,
-    memoryCount: result.memoryCount,
-    summaryCount: result.summaryCount,
-    chars: result.contextBlock.length,
+  // No window reset and no session start: compaction and the first prompt
+  // are not tracked here, so no summary is ever owed. Without a session id
+  // there is no window to track: nothing is skipped and nothing recorded.
+  const outcome = await retrieveForPrompt({
+    sessionId: input.session_id,
+    cwd,
+    prompt,
+    log,
   });
+  if (outcome.status !== "retrieved") return 0;
 
+  const output = promptContextOutput(outcome.result, outcome);
+  if (output !== null) process.stdout.write(JSON.stringify(output));
   return 0;
 };

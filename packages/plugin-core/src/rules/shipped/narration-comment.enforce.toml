@@ -1,0 +1,10 @@
+id = "mimir-narration-comment"
+event = "file"
+severity = "nudge"
+message = "This comment narrates the steps of the code. A comment in a body carries a reason the code does not show; delete it, or give the block a name by making it a function."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '(?://|#)\s*(?i:step \d+\b|(?:first|next|then|finally|now),|now we\b)'

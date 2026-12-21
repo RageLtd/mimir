@@ -1,7 +1,7 @@
 /**
  * Small shared helpers. Originally from packages/cc-plugin/src/util.ts —
- * lifted into the shared layer because every Mimir adapter (CC plugin,
- * ACP adapter, future OC plugin) needs `mimirHome`, error-message
+ * lifted into the shared layer because every Mimir adapter needs
+ * `mimirHome`, error-message
  * extraction, and JSON-with-type parsing. Nothing here references a
  * specific protocol.
  */
@@ -38,8 +38,8 @@ export const expandHomePath = (
 
 /**
  * Resolve the `~/.mimir/` directory root for every state file the
- * adapters touch (logs, config, persist-state, retrieve-state,
- * file-context-state, project-paths cache, mcp.json, voice-anchor state).
+ * adapters touch (logs, config, retrieve-state, file-context-state,
+ * project-paths cache, mcp.json, voice-anchor state).
  *
  * Honors `MIMIR_HOME` first. This is the only path that gets tests out
  * of a footgun: Bun's `homedir()` caches the home dir at process start

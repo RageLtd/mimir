@@ -1,11 +1,12 @@
 /**
- * Verify gate — `mimir-cc verify`, wired to two hook events.
+ * Verify gate — `mimir-cc verify`, run by the hooks module with its
+ * payload on stdin.
  *
- * Primary: PreToolUse on `SubagentHandback`, inside the worker. On
- * Claude Code ≥ 2.1.27x a subagent hands its result back through this
+ * `tool.call` on `SubagentHandback`, inside the worker (the PreToolUse
+ * payload). A subagent hands its result back through this
  * tool call, and `tool_input.message` is the worker's final text — the
  * `STATUS:` line lives there. The gate answers in the PreToolUse
- * protocol:
+ * protocol, which the module maps onto the call:
  *
  *   block     → permissionDecision "deny" with the reason — the worker
  *               gets it as the tool error and keeps working
@@ -14,11 +15,8 @@
  *   exhausted → "allow", message rewritten to end in STATUS: failed
  *   skip      → silence (STATUS was not `done`)
  *
- * Fallback: SubagentStop, for hosts/versions without handback. Same
- * outcomes, spoken as `decision: "block"` or `additionalContext`. When
- * handback is in use, SubagentStop's `last_assistant_message` is
- * boilerplate with no STATUS line, so the gate skips there and never
- * runs twice.
+ * Any other payload gets no answer. The payload's `cwd` is the session's
+ * directory; the gate runs in the subagent's worktree (`withAgentCwd`).
  *
  * Always exits 0 as a hook. A crashing gate must never wedge a worker.
  *
@@ -32,15 +30,22 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { attempt } from "@mimir/plugin-core/result";
 import { errMessage } from "@mimir/plugin-core/util";
 import {
+  type CommandRunner,
   clearBlocks,
+  parseStatus,
+  runCommand,
   runVerify,
   type VerifyOutcome,
   type VerifyRole,
 } from "@mimir/plugin-core/verify";
 import { roleForAgentType } from "@mimir/plugin-core/workers";
+import { withAgentCwd } from "./agent-worktree";
+import { readPayload } from "./hook-payload";
 import { createLogger } from "./logger";
+import { taskProvenance } from "./task-state";
 
 const log = createLogger("verify-hook");
 
@@ -52,8 +57,6 @@ type HookInput = {
   readonly agent_type?: string;
   readonly tool_name?: string;
   readonly tool_input?: unknown;
-  readonly last_assistant_message?: string;
-  readonly stop_hook_active?: boolean;
 };
 
 export const HANDBACK_TOOL = "SubagentHandback";
@@ -63,27 +66,6 @@ const COMMAND_TIMEOUT_MS = 540_000;
 
 const assertNever = (value: never) => {
   throw new Error(`Unhandled verify outcome: ${String(value)}`);
-};
-
-/** SubagentStop protocol. */
-export const stopOutput = (outcome: VerifyOutcome) => {
-  switch (outcome.kind) {
-    case "skip":
-      return null;
-    case "block":
-      return { decision: "block" as const, reason: outcome.reason };
-    case "pass":
-    case "exhausted":
-      return {
-        hookSpecificOutput: {
-          hookEventName: "SubagentStop" as const,
-          additionalContext:
-            outcome.kind === "pass" ? outcome.report : outcome.reason,
-        },
-      };
-    default:
-      return assertNever(outcome);
-  }
 };
 
 /** PreToolUse-on-handback protocol; `message` is the worker's text. */
@@ -122,12 +104,6 @@ export const handbackOutput = (outcome: VerifyOutcome, message: string) => {
   }
 };
 
-const readStdin = async () => {
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of Bun.stdin.stream()) chunks.push(chunk);
-  return Buffer.concat(chunks).toString("utf8");
-};
-
 const parseInput = (raw: string) =>
   Promise.resolve()
     // Serialisation boundary: the hook payload arrives as untyped JSON.
@@ -141,9 +117,10 @@ export const roleOf = (agentType: string | undefined) => {
 };
 
 /**
- * A hook payload naming a cwd that no longer exists: the coordinator
- * already collected and removed the worktree, and this is a late re-fire
- * (SubagentStop after the hand-back). Nothing there to verify.
+ * A hook payload whose own cwd no longer exists: one that names a
+ * worktree as `cwd` after the coordinator collected and removed it. Nothing there to
+ * verify. (A payload carrying the session's directory instead is covered
+ * by `withAgentCwd`'s `missing`.)
  */
 export const cwdMissing = (cwd?: string) =>
   cwd !== undefined && !existsSync(cwd);
@@ -181,19 +158,34 @@ export const parseVerifyArgs = (args: readonly string[]) => {
   } satisfies VerifyCliArgs;
 };
 
-const runVerifyCli = async (args: VerifyCliArgs) => {
+/** What the gate entry reaches outside itself for: the gate, and git. */
+export type GateEntryDeps = {
+  readonly verify: typeof runVerify;
+  readonly run: CommandRunner;
+};
+
+const REAL_DEPS = {
+  verify: runVerify,
+  run: runCommand,
+} satisfies GateEntryDeps;
+
+const runVerifyCli = async (args: VerifyCliArgs, deps: GateEntryDeps) => {
   const agentId = args.agentId ?? CLI_AGENT_ID;
   // A worker's block count is its own; the coordinator's shared id
   // starts clean every time so old runs can't exhaust a new one.
   if (!args.agentId) await clearBlocks(agentId);
-  const outcome = await runVerify({
-    role: args.role,
-    worktree: resolve(args.worktree),
-    lastMessage: "STATUS: done",
-    agentId,
-    allowEmpty: args.allowEmpty,
-    commandTimeoutMs: COMMAND_TIMEOUT_MS,
-  });
+  const outcome = await verifyForSession(
+    process.env.CLAUDE_CODE_SESSION_ID,
+    {
+      role: args.role,
+      worktree: resolve(args.worktree),
+      lastMessage: "STATUS: done",
+      agentId,
+      allowEmpty: args.allowEmpty,
+      commandTimeoutMs: COMMAND_TIMEOUT_MS,
+    },
+    deps,
+  );
   switch (outcome.kind) {
     case "pass":
       console.log(outcome.report);
@@ -210,6 +202,46 @@ const runVerifyCli = async (args: VerifyCliArgs) => {
   }
 };
 
+/**
+ * The gate for one hand-back or manual run, given what the session's task
+ * boundary says: its base, its allowances, its refactor mark, and which
+ * worktree the worker's own change is measured against.
+ */
+export const verifyForSession = async (
+  session: string | undefined,
+  options: Parameters<typeof runVerify>[0],
+  deps: GateEntryDeps = REAL_DEPS,
+) => {
+  if (options.role === "review" || parseStatus(options.lastMessage) !== "done")
+    return deps.verify(options);
+  const [error, task] = await attempt(() =>
+    taskProvenance(session, options.worktree, deps.run),
+  );
+  if (error)
+    return {
+      kind: "block",
+      blocks: 0,
+      reason: `Cannot verify task provenance: ${errMessage(error)}`,
+    } satisfies VerifyOutcome;
+  // A worker is judged on its own change, from where its branch meets the
+  // integration HEAD. The integration worktree itself is the task-level
+  // check: there that meeting point is HEAD, which would hide every commit
+  // the task collected, so its test-change rules read from the task base.
+  const integrationWorktree =
+    task && task.worktree !== task.integrationWorktree
+      ? task.integrationWorktree
+      : undefined;
+  return deps.verify({
+    ...options,
+    base: task?.base,
+    allowedDeletions: task?.allowedDeletions,
+    allowedRemovals: task?.allowedRemovals,
+    refactor: task?.refactor,
+    integrationWorktree,
+    worktree: task?.worktree ?? options.worktree,
+  });
+};
+
 const handbackMessage = (input: HookInput) => {
   const toolInput =
     input.tool_input && typeof input.tool_input === "object"
@@ -218,62 +250,81 @@ const handbackMessage = (input: HookInput) => {
   return typeof toolInput.message === "string" ? toolInput.message : "";
 };
 
-export const runVerifyHook = async (args: readonly string[] = []) => {
-  const cli = parseVerifyArgs(args);
-  if (typeof cli === "string") {
-    console.error(cli);
-    return 1;
-  }
-  if (cli) return runVerifyCli(cli);
-
-  if (process.env.MIMIR_ACTIVE !== "1") return 0;
-  const input = await parseInput(await readStdin());
-  const agentId = input.agent_id;
+/**
+ * The hook's answer to one payload: the PreToolUse output for a gated
+ * hand-back, or null when the payload is not one to answer.
+ */
+export const answerHandback = async (
+  raw: string,
+  deps: GateEntryDeps = REAL_DEPS,
+) => {
+  const payload = await parseInput(raw);
+  const agentId = payload.agent_id;
   if (!agentId) {
     log.debug("verify: no agent_id — not inside a subagent, skipping");
-    return 0;
+    return null;
   }
-  if (cwdMissing(input.cwd)) {
+  if (
+    payload.hook_event_name !== "PreToolUse" ||
+    payload.tool_name !== HANDBACK_TOOL
+  )
+    return null;
+  if (cwdMissing(payload.cwd)) {
     log.info("verify: worktree already collected — skipping late re-fire", {
       agentId,
-      cwd: input.cwd,
+      cwd: payload.cwd,
     });
-    return 0;
+    return null;
   }
 
-  const onHandback =
-    input.hook_event_name === "PreToolUse" && input.tool_name === HANDBACK_TOOL;
-  if (input.hook_event_name === "PreToolUse" && !onHandback) return 0;
+  // A worker without its worktree: the coordinator already collected it.
+  // The session's tree is not the worker's change set, so no gate runs.
+  const { input, missing } = await withAgentCwd(payload, deps.run);
+  if (missing) return null;
+  const message = handbackMessage(input);
 
-  const message = onHandback
-    ? handbackMessage(input)
-    : (input.last_assistant_message ?? "");
-
-  const outcome = await runVerify({
-    role: roleOf(input.agent_type),
-    worktree: input.cwd ?? process.cwd(),
-    lastMessage: message,
-    agentId,
-    commandTimeoutMs: COMMAND_TIMEOUT_MS,
-  }).catch((err) => {
+  const outcome = await verifyForSession(
+    input.session_id,
+    {
+      role: roleOf(input.agent_type),
+      worktree: input.cwd ?? process.cwd(),
+      lastMessage: message,
+      agentId,
+      commandTimeoutMs: COMMAND_TIMEOUT_MS,
+    },
+    deps,
+  ).catch((err) => {
     log.error("verify gate crashed — letting the worker through", {
       agentId,
       error: errMessage(err),
     });
     return null;
   });
-  if (!outcome) return 0;
+  if (!outcome) return null;
 
-  const output = onHandback
-    ? handbackOutput(outcome, message)
-    : stopOutput(outcome);
   log.info("verify gate", {
     agentId,
     agentType: input.agent_type,
-    via: onHandback ? "handback" : "stop",
+    worktree: input.cwd,
     kind: outcome.kind,
     ...("blocks" in outcome ? { blocks: outcome.blocks } : {}),
   });
+  return handbackOutput(outcome, message);
+};
+
+export const runVerifyHook = async (
+  args: readonly string[] = [],
+  deps: GateEntryDeps = REAL_DEPS,
+) => {
+  const cli = parseVerifyArgs(args);
+  if (typeof cli === "string") {
+    console.error(cli);
+    return 1;
+  }
+  if (cli) return runVerifyCli(cli, deps);
+
+  if (process.env.MIMIR_ACTIVE !== "1") return 0;
+  const output = await answerHandback(await readPayload(), deps);
   if (output) process.stdout.write(JSON.stringify(output));
   return 0;
 };

@@ -4,7 +4,7 @@ argument-hint: "[server-url]"
 allowed-tools: ["Bash", "AskUserQuestion"]
 ---
 
-You are re-installing the Mimir runtime. This is identical to `install` — it overwrites every file the original install landed. State files in `~/.mimir/voice-state/` and the log file at `~/.mimir/logs/mimir-cc.log` are left alone.
+You are re-installing the Mimir runtime. This is identical to `install` — it overwrites every file the original install landed. The log file at `~/.mimir/logs/mimir-cc.log` is left alone.
 
 Carry out the following steps in order.
 
@@ -24,13 +24,13 @@ If the config file does not exist, call `AskUserQuestion` to obtain the URL exac
 
 ## Step 2 — fetch the mimir-cc binary
 
-Run the plugin's binary fetcher. It detects the platform, downloads the latest `mimir-cc` release asset from the (private) `RageLtd/mimir` repo into `~/.local/bin/mimir-cc`, and on macOS re-signs it:
+Run the plugin's binary fetcher. It detects the platform, downloads the latest `mimir-cc` release asset from the `RageLtd/mimir` repo into `~/.local/bin/mimir-cc`, and on macOS re-signs it:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/ensure-binary.sh"
 ```
 
-This needs `gh` installed and authenticated as an account with read access to `RageLtd/mimir` (or `curl` + `$GITHUB_TOKEN` as a fallback). Surface the script's output verbatim. Stop on a non-zero exit.
+This needs `gh` installed and authenticated (or `curl` + `$GITHUB_TOKEN` as a fallback). Surface the script's output verbatim. Stop on a non-zero exit.
 
 > **Developing the plugin locally?** Use `scripts/dev-install.sh` — it builds from source, atomically swaps the binary over `~/.local/bin/mimir-cc`, and pins dev mode so the updater won't overwrite it. For a one-off, you can instead `cd "${CLAUDE_PLUGIN_ROOT}" && ./build.sh` then run `"${CLAUDE_PLUGIN_ROOT}/dist/<platform>/mimir-cc" update ...` directly.
 
@@ -56,7 +56,7 @@ Show the binary's output verbatim.
 
 If the binary exited zero, tell the user:
 
-> Mimir updated. Start a new session to pick up the new persona and config — the `mimir` wrapper reads the system prompt at launch, and desktop-app / plain `claude` sessions read the "Mimir" output style at start.
+> Mimir updated. Start a new session to pick up the new persona and config — the plugin's hooks module reads the system prompt when a session starts.
 >
 > Updating from an install that predates the plugin-shipped hooks? The old `~/.mimir/mcp.json` is removed and `~/.mimir/settings.json` no longer carries hooks — both now come from the plugin, so nothing fires twice.
 

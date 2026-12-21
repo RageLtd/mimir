@@ -46,6 +46,8 @@ import type {
  * `edit`/`write`/`apply_patch`). Rules authored against one backend
  * match on the equivalent tool on another.
  */
+export const STOP_TOOL = "__stop__";
+
 const EVENT_TO_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {
   bash: new Set([
     "Bash", // Claude Code
@@ -63,7 +65,7 @@ const EVENT_TO_TOOLS: Readonly<Record<string, ReadonlySet<string>>> = {
     "write", // OpenCode
     "apply_patch", // OpenCode
   ]),
-  stop: new Set(["__stop__"]),
+  stop: new Set([STOP_TOOL]),
   prompt: new Set(["__prompt__"]),
 };
 

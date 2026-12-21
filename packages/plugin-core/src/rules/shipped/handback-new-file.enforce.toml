@@ -1,0 +1,8 @@
+id = "mimir-handback-new-file"
+event = "stop"
+message = "Less code: the change adds files. Is any of them only scaffolding for the work: an example, a scratch script, a debug dump?"
+
+[[conditions]]
+field = "new_files"
+operator = "regex_match"
+pattern = '\S'

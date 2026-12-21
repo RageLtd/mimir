@@ -1,0 +1,13 @@
+id = "mimir-handback-nothing-deleted"
+event = "stop"
+message = "Less code: the change adds lines to source files and deletes none. What does the new code replace, and why is none of the old code gone?"
+
+[[conditions]]
+field = "numstat"
+operator = "regex_match"
+pattern = '(?:^|\n)[1-9]\d*\t0\t[^\n]*\.(?:[cm]?[jt]sx?|go|rs|py|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|scala|ex|exs|zig|lua|sh)"?(?:\n|$)'
+
+[[negative_conditions]]
+field = "numstat"
+operator = "regex_match"
+pattern = '(?:^|\n)\d+\t[1-9]\d*\t[^\n]*\.(?:[cm]?[jt]sx?|go|rs|py|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|scala|ex|exs|zig|lua|sh)"?(?:\n|$)'

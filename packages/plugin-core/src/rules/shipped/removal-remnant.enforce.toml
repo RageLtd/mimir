@@ -1,0 +1,10 @@
+id = "mimir-removal-remnant"
+event = "file"
+severity = "nudge"
+message = "This looks like what is left of a removal: a name marked unused, or a note that something was here or is kept for compatibility. Take all of it out, with whatever existed only for it."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '\b_unused\w*|(?://|#|\*)[^\n]*(?i:used to be here|no longer used|kept for (?:backwards? )?compatib|for backwards? compatib|deprecated alias)'

@@ -3,10 +3,14 @@
  */
 
 export {
+  allowTaskDeletions,
+  allowTaskRemovals,
   type CoordinatorState,
   clearCoordinatorState,
   coordinatorStatePath,
+  REFACTOR_LABEL,
   readCoordinatorState,
+  TASK_ALLOWANCES,
   writeCoordinatorState,
 } from "./coordinator-state";
 export {
@@ -20,3 +24,10 @@ export {
   SECRET_PATH,
   SECRET_PATH_GLOBS,
 } from "./decision";
+export { editSkillDecision } from "./edit-skills";
+export {
+  loadedSkillsPath,
+  readLoadedSkills,
+  recordLoadedSkill,
+  type SkillLoop,
+} from "./loaded-skills";

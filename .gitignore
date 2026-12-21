@@ -7,8 +7,8 @@ dist
 *.tgz
 output/playwright/
 
-# compiled binaries
-packages/acp/mimir-acp
+# bun build --compile scratch files left behind by an interrupted build
+*.bun-build
 
 # code coverage
 coverage
@@ -56,10 +56,13 @@ compose.override.yml
 .mcp.json
 !packages/cc-plugin/.mcp.json
 
-# Docs
-docs/
+# Delegation plan files — working records for a coordinator session, not source
+.mimir/plans/
 
 # One-off analysis artifacts — regenerated on demand, never part of the docs surface
 security-ownership-map/
 security-ownership-rules.csv
 security_best_practices_report.md
+
+# Prototypes that aren't ready
+prototypes

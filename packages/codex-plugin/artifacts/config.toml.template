@@ -68,6 +68,7 @@ hooks = [
 [[hooks.Stop]]
 hooks = [
   { type = "command", command = "{{MIMIR_CODEX_BIN}} persist", timeout = 45 },
+  { type = "command", command = "{{MIMIR_CODEX_BIN}} handback", timeout = 15 },
 ]
 
 [[hooks.PreCompact]]

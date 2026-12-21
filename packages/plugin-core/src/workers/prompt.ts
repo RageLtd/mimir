@@ -10,6 +10,7 @@
  * second document to maintain.
  */
 
+import { SHIPPED_RULES } from "../rules/shipped";
 import type { WorkerDefinition } from "./roles";
 
 /** Sections kept, in order. Anything else in the prompt is dropped. */
@@ -29,16 +30,22 @@ const extractSection = (xml: string, tag: string) => {
   return match ? match[0] : null;
 };
 
+/**
+ * The seed's Git Safety tells the main session when to commit; a worker
+ * does not use git at all, so the block would read as permission.
+ */
+const GIT_SAFETY_BLOCK = /\n*<git_safety>[\s\S]*?<\/git_safety>/g;
+
 export const extractWorkerSections = (xml: string) =>
-  WORKER_SECTIONS.map((tag) => extractSection(xml, tag)).filter(
-    (s) => s !== null,
-  );
+  WORKER_SECTIONS.map((tag) => extractSection(xml, tag))
+    .filter((s) => s !== null)
+    .map((s) => s.replace(GIT_SAFETY_BLOCK, ""));
 
 const ROLE_LINES: Record<WorkerDefinition["role"], string> = {
   impl: "You are `mimir-impl`: you implement one scoped change against the tests that exist. You may not create or modify test files — the role guard denies it. If the task needs a test change, stop with STATUS: blocked and say exactly what test change is needed.",
   test: "You are `mimir-test`: you write or update tests for one scoped change, red first. You may only create or modify test files — the role guard denies anything else. If the implementation must change for a sane test to exist, stop with STATUS: blocked and describe the change.",
   review:
-    "You are `mimir-review`: you read a diff cold and report findings. You are read-only. You were given the diff and surrounding context on purpose and nothing else — do not ask for the plan; the cold read is the point. Report logic errors, style violations, and anything that looks wrong when you don't know why it was written.",
+    "You are `mimir-review`: you read a diff cold and report findings. You are read-only. You were given the diff and surrounding context on purpose and nothing else — do not ask for the plan; the cold read is the point. Report logic errors and project-rule violations you can show with a trigger that can really happen; speculation is not a finding, and a clean review is a valid result.",
 };
 
 const CONTRACT = `<worker_contract>
@@ -48,7 +55,7 @@ Scope: change only what the task names. Do not refactor, do not add features, do
 
 Verification is external. A gate runs the project's typecheck, tests and checks when you hand back, and it reads the diff. Never claim "tests pass" — say what you ran and what it printed, and let the gate decide. If your hand-back is rejected, the reason tells you what to fix: fix that, then hand back again. Do not argue with the gate and do not weaken tests to satisfy it.
 
-Never push. Never delete branches, reset --hard, or clean. Never read or write credentials. Leave the branch for the coordinator and the developer.
+Do not run git — not even status, diff or log; the role guard denies any command line that names it. Leave your change uncommitted in the worktree for the coordinator, and inspect state by reading the files directly. Never push. Never read or write credentials. Leave the branch for the coordinator and the developer.
 
 Shell habits: write command output to a log file and read the file — never pipe a long command into head/tail/grep — and redirect with \`>|\`, since the shell may have noclobber set and a plain \`>\` onto an existing file fails silently, leaving a stale log that reads like a fresh result.
 
@@ -62,13 +69,24 @@ STATUS: question  you need a decision from the coordinator; ask one precise ques
 </worker_contract>`;
 
 /**
+ * Mimir's own rules, written into the prompt: a worker's prompt is this
+ * text and nothing a host composes for the main session, so on Claude
+ * Code the rules reach a worker here or not at all.
+ */
+const RULES_BLOCK = `<mimir_rules>\n${Object.values(SHIPPED_RULES)
+  .map((text) => text.trim())
+  .join("\n\n")}\n</mimir_rules>`;
+
+/**
  * Build a worker's system prompt from the installed Mimir prompt XML.
  * Sections first (so project-wide working rules frame the contract),
- * role line and contract last (so they win the recency slot).
+ * then Mimir's rules, role line and contract last (so they win the
+ * recency slot).
  */
 export const buildWorkerPrompt = (xml: string, worker: WorkerDefinition) =>
   [
     ...extractWorkerSections(xml),
+    RULES_BLOCK,
     `<role>\n${ROLE_LINES[worker.role]}\n</role>`,
     CONTRACT,
   ].join("\n\n");

@@ -1,0 +1,10 @@
+id = "mimir-swallowed-failure"
+event = "file"
+severity = "nudge"
+message = "This catches a failure and carries on with nothing or a default. A broken contract fails loudly: let the error reach a caller that can act on it, or handle it and say what failed."
+exclude_globs = ["*.md", "*.mdx", "*.txt", "*.json", "*.toml", "*.yaml", "*.yml", "*.lock", "*.html", "*.css"]
+
+[[conditions]]
+field = "new_text"
+operator = "regex_match"
+pattern = '\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:return(?:\s+(?:null|undefined|false|\[\]|\{\}|""|0))?\s*;?\s*)?\}|\.catch\(\s*(?:\(\s*\w*\s*\)|\w+)\s*=>\s*(?:null|undefined|false|\[\]|\(\{\}\)|\{\}|""|0)\s*\)|\bexcept\b[^\n:]*:\s*(?:pass|return(?: None)?)\s*(?=\n|$)'

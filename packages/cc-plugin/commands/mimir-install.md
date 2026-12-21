@@ -1,10 +1,10 @@
 ---
-description: Install Mimir for Claude Code — sets up ~/.mimir/, the wrapper script, the Mimir output style, and the binary behind the plugin's hooks and MCP servers
+description: Install Mimir for Claude Code — sets up ~/.mimir/ (persona included), the wrapper script, and the binary behind the plugin's hooks and MCP servers
 argument-hint: "[server-url]"
 allowed-tools: ["Bash", "AskUserQuestion"]
 ---
 
-You are installing the Mimir runtime for Claude Code. This is a one-shot setup that lands a wrapper script, MCP config, hook settings, runtime config, and the persona prompt onto the user's machine.
+You are installing the Mimir runtime for Claude Code. This is a one-shot setup that lands the `mimir-cc` binary, a wrapper script and its settings file, runtime config, and the persona prompt onto the user's machine. Hooks and MCP servers are not installed here: they ship in the plugin itself.
 
 Carry out the following steps in order. Do not skip steps. Do not improvise alternatives.
 
@@ -24,15 +24,7 @@ Use the user's selection (or their "Other" custom input) as the server URL. Bind
 
 ## Step 2 — choose the user-memory database path
 
-Call `AskUserQuestion`:
-
-- question: `Where should the user-memory SQLite database live?`
-- header: `Memory DB`
-- options:
-  - label: `~/.mimir/user-memories.db`, description: `Default — colocated with other Mimir state`
-  - label: `Share with mimir-acp`, description: `Use the path mimir-acp already writes to (~/.mimir/user-memories.db)`
-
-Both default options resolve to the same path; the second is there to flag the shared-DB use case to testers who already run mimir-acp. Bind the result to `<db-path>`. If the user picks "Other", expand any leading `~` to `$HOME` before using it.
+Bind `<db-path>` to `~/.mimir/user-memories.db`, the default, colocated with other Mimir state. If the user has already named another path, use that, expanding any leading `~` to `$HOME`.
 
 ## Step 3 — API key
 
@@ -61,13 +53,13 @@ test -n "$MIMIR_API_KEY" && echo set || echo unset
 
 ## Step 4 — fetch the mimir-cc binary
 
-Run the plugin's binary fetcher. It detects the platform, downloads the matching `mimir-cc` release asset from the (private) `RageLtd/mimir` repo into `~/.local/bin/mimir-cc`, and on macOS re-signs it to clear Gatekeeper:
+Run the plugin's binary fetcher. It detects the platform, downloads the matching `mimir-cc` release asset from the `RageLtd/mimir` repo into `~/.local/bin/mimir-cc`, and on macOS re-signs it to clear Gatekeeper:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/ensure-binary.sh"
 ```
 
-This needs the GitHub CLI (`gh`) installed and authenticated as an account with read access to `RageLtd/mimir` — repo collaborators qualify. If `gh` is absent it falls back to `curl` + `$GITHUB_TOKEN`. Surface the script's output verbatim. If it exits non-zero — unsupported platform, no repo access, or no network and no existing binary — stop and let the user resolve the cause before retrying.
+This needs the GitHub CLI (`gh`) installed and authenticated. If `gh` is absent it falls back to `curl` + `$GITHUB_TOKEN`. Surface the script's output verbatim. If it exits non-zero — unsupported platform, no GitHub login, or no network and no existing binary — stop and let the user resolve the cause before retrying.
 
 > **Developing the plugin locally?** Skip this step and build from source instead: `cd "${CLAUDE_PLUGIN_ROOT}" && ./build.sh`, then in Step 6 run `"${CLAUDE_PLUGIN_ROOT}/dist/<platform>/mimir-cc" install ...` instead of the installed binary. A marketplace clone can't build (it lacks the monorepo's dependency catalogs), which is why the default path downloads a released binary. Once you've installed once, `scripts/dev-install.sh` is the fast iterate loop — it builds, atomically swaps the binary in, and pins dev mode so the updater won't overwrite your build.
 
@@ -97,7 +89,7 @@ Otherwise call `AskUserQuestion`:
 - question: `Enable Mimir for this project now? This is how the Claude desktop app (and a plain `claude`) runs as Mimir — the plugin's hooks, MCP servers and persona load only in projects where it is enabled.`
 - header: `Enable here`
 - options:
-  - label: `Yes — enable this project`, description: `Writes enabledPlugins + the Mimir output style into this project's .claude/settings.local.json (per-user, gitignored)`
+  - label: `Yes — enable this project`, description: `Writes enabledPlugins into this project's .claude/settings.local.json (per-user, gitignored)`
   - label: `No — I'll use the mimir wrapper`, description: `Terminal only; nothing is written to this project`
 
 If the user picks **Yes**, run:
@@ -115,6 +107,6 @@ Tell the user:
 > Mimir is installed.
 >
 > - **Claude desktop app / plain `claude`:** open a new session in any project where you ran `mimir-cc enable`. To enable another project later, run `~/.local/bin/mimir-cc enable` from inside it (any session's Bash will do — the plugin's commands aren't loaded in projects where it's disabled); `mimir-cc disable` reverses it.
-> - **Terminal:** run `mimir` for a session with the full persona prompt and `/switch-model`. Make sure `~/.local/bin` is on your PATH.
+> - **Terminal:** run `mimir` for a session with the wrapper's settings file applied. Make sure `~/.local/bin` is on your PATH.
 >
 > Hook logs land at `~/.mimir/logs/mimir-cc.log` — `tail -f` it if something misbehaves.

@@ -1,0 +1,12 @@
+id = "mimir-handback-code-comments"
+event = "stop"
+message = '''
+Comments:
+- What does each added comment tell a reader that the name, the signature and the code do not? Delete the ones that tell nothing.
+- Is every comment on the code you changed still true, including the one above the function?
+- Does any comment describe the change, the session or your reasoning, not the code as it is?'''
+
+[[conditions]]
+field = "changed_files"
+operator = "regex_match"
+pattern = '\.(?:[cm]?[jt]sx?|go|rs|py|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|scala|ex|exs|zig|lua|sh)"?(?:\n|$)'

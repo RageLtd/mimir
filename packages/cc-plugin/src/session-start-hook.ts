@@ -1,48 +1,56 @@
 /**
- * SessionStart hook — full project re-index of the brain's cartographer view.
+ * `mimir-cc session-start` — run by the hooks module off the session's
+ * first prompt, with its `session_id` and `cwd` and no `source`.
  *
- * Fires when CC starts or resumes a session. Spawns a detached worker that
- * walks every git-tracked file in the project, parses each via the
- * cartographer binary, and ships the full set to mimir-server with
- * `mode: "replace"` so anything deleted or moved since the last session is
- * dropped from the index. The reindex-hook (Edit/Write/MultiEdit) uses
- * `mode: "upsert"` thereafter, so the full picture stays warm and
- * incremental edits don't evict their neighbours.
+ * The hook itself does one thing: on `startup` or `resume` — a payload
+ * without `source` counts as a startup — it spawns a detached worker and
+ * returns, so the developer's first prompt is never behind it. `/clear`
+ * and `/compact` don't represent a new working period and spawn nothing.
  *
- * Only fires on source === "startup" or "resume" — `/clear` and `/compact`
- * don't represent a new working period and shouldn't trigger a re-scan.
+ * The worker does the real session-start work, in order:
+ *   1. Silent key reconcile (MIM-87) then blind org sync (MIM-88): fulfil
+ *      pending wraps, pull/push org memories — no embedder spawn, never
+ *      mints secrets. Bounded, because the worker process exits when the
+ *      reindex is done and a hung request would otherwise keep it alive.
+ *   2. Idle-journal prune: every session journal not written for
+ *      SESSION_JOURNAL_MAX_IDLE_DAYS is dropped (session-journal.ts), and
+ *      the payload files no run read are swept (hook-payload.ts).
+ *   3. Full project re-index of the brain's cartographer view: every
+ *      git-tracked file parsed via the cartographer binary and written with
+ *      `mode: "replace"`, so anything deleted or moved since the last
+ *      session drops out. The reindex-hook (Edit/Write/MultiEdit) uses
+ *      `mode: "upsert"` thereafter.
  *
- * The hook returns 0 immediately after detaching the worker. CC's startup
- * latency is unaffected; the brain catches up in the background while the
- * developer types their first prompt.
+ * Sync and re-index used to be awaited in the hook, bounded at 15 s — which held the
+ * first prompt for ~7 s on a cold start. The hooks module now starts this
+ * only after the first prompt's retrieve, so the first turn always sees the
+ * replica and index as the last session left them; pulled rows and the
+ * fresh index are there from a later turn.
  */
 
 import { spawn } from "node:child_process";
 import { reconcileFromSharedConfig } from "@mimir/plugin-core/keys/cli";
-import { getOrResolveProjectId } from "@mimir/plugin-core/project";
+import { resolveProjectRoot } from "@mimir/plugin-core/project";
+import { activeProjectId } from "@mimir/plugin-core/project/active";
 import { attempt } from "@mimir/plugin-core/result";
+import { reconcileAndSync as bootSync } from "@mimir/plugin-core/sync/boot";
 import { syncFromSharedConfig } from "@mimir/plugin-core/sync/cli";
-import { errMessage } from "@mimir/plugin-core/util";
 import { readConfig } from "./config";
+import { readPayload, sweepPayloads } from "./hook-payload";
 import { createLogger } from "./logger";
+import { pruneIdleJournals } from "./session-journal";
 
 const log = createLogger("session-start-hook");
 
-type HookInput = {
+export type HookInput = {
   readonly session_id?: string;
   readonly cwd?: string;
   readonly source?: "startup" | "resume" | "clear" | "compact";
 };
 
 const RESCAN_SOURCES = new Set(["startup", "resume"]);
-
-const readStdin = async () => {
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of Bun.stdin.stream()) {
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-};
+/** Reconcile + sync budget inside the worker; a miss retries next session. */
+const BOOT_SYNC_DEADLINE_MS = 60_000;
 
 const safeParseHookInput = async (raw: string) => {
   if (raw.trim().length === 0) return {} as HookInput;
@@ -63,180 +71,102 @@ const spawnWorker = (projectPath: string) => {
   child.unref();
 };
 
-const runHook = async () => {
-  if (process.env.MIMIR_ACTIVE !== "1") return 0;
-
-  const raw = await readStdin();
-  const input = await safeParseHookInput(raw);
+export const runHook = async (
+  input: HookInput,
+  deps: { readonly spawnWorker: (projectPath: string) => void } = {
+    spawnWorker,
+  },
+) => {
   const source = input.source ?? "startup";
-
   if (!RESCAN_SOURCES.has(source)) {
-    log.debug("source does not warrant rescan, skipping", { source });
+    log.debug("source does not warrant a session-start worker", { source });
     return 0;
   }
-
+  // The session cwd follows Bash `cd`; the full-replace index write must
+  // land under the same root the file-context and reindex hooks read.
   const cwd = input.cwd ?? process.cwd();
-
-  // Silent key reconcile (MIM-87) then blind sync (MIM-88): fulfil
-  // pending wraps, pull/push org memories (no embedder spawn at boot).
-  // Bounded await — the hook process exits after dispatch, so a detached
-  // promise would be killed mid-flight; a missed deadline just retries
-  // on the next session start. Never mints secrets.
-  const RECONCILE_DEADLINE_MS = 15_000;
-  const [reconcileErr, reconciled] = await attempt(() =>
-    Promise.race([
-      (async () => {
-        const keys = await reconcileFromSharedConfig();
-        log.info("key reconcile", { ...keys });
-        return syncFromSharedConfig();
-      })(),
-      new Promise<{ status: "deadline" }>((resolve) =>
-        setTimeout(
-          () => resolve({ status: "deadline" }),
-          RECONCILE_DEADLINE_MS,
-        ),
-      ),
-    ]),
-  );
-  if (reconcileErr) {
-    log.warn("boot reconcile failed", { error: reconcileErr.message });
-  } else {
-    log.info("org sync", { ...reconciled });
-  }
-
-  const config = await readConfig();
-  if (!config?.cartographerBinary) {
-    log.debug("no cartographer configured — skipping full reindex", {
-      cwd,
-      source,
-    });
-    return 0;
-  }
-
-  log.info("spawning session-start reindex worker", { cwd, source });
-  spawnWorker(cwd);
+  const projectRoot = await resolveProjectRoot(cwd);
+  log.info("spawning session-start worker", {
+    sessionId: input.session_id,
+    cwd,
+    projectRoot,
+    source,
+  });
+  deps.spawnWorker(projectRoot);
   return 0;
 };
 
-const listGitFiles = async (projectPath: string) => {
-  // `--cached --others --exclude-standard` covers tracked files AND
-  // untracked-but-not-gitignored files. Plain `git ls-files` would
-  // miss anything not yet committed (the whole point of running a
-  // full reindex on session start is to catch deletions, additions,
-  // and edits since last session — including newly-added files
-  // that haven't been committed yet).
-  const proc = Bun.spawn(
-    ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-    {
-      cwd: projectPath,
-      stdout: "pipe",
-      stderr: "pipe",
-    },
+const reconcileAndSync = () =>
+  bootSync(
+    { log, deadlineMs: BOOT_SYNC_DEADLINE_MS },
+    { reconcile: reconcileFromSharedConfig, sync: syncFromSharedConfig },
   );
-  const [readErr, text] = await attempt(() => new Response(proc.stdout).text());
-  const exitCode = await proc.exited;
-  if (readErr || exitCode !== 0) {
-    log.warn("git ls-files failed", {
-      projectPath,
-      exitCode,
-      error: readErr?.message,
-    });
-    return [] as string[];
-  }
-  return text.split("\n").filter((f) => f.length > 0);
-};
 
-const runWorker = async (projectPath: string) => {
+const reindex = async (projectPath: string) => {
   const start = Date.now();
 
   const config = await readConfig();
   if (!config?.cartographerBinary) {
-    log.warn("worker started but no cartographer configured", { projectPath });
-    return 0;
-  }
-
-  const files = await listGitFiles(projectPath);
-  if (files.length === 0) {
-    log.warn("no git-tracked files found — skipping full reindex", {
+    log.debug("no cartographer configured — skipping full reindex", {
       projectPath,
     });
-    return 0;
+    return;
   }
 
-  log.info("starting full project reindex", {
+  const { reindexProject } = await import(
+    "@mimir/plugin-core/cartographer/reindex"
+  );
+  // Listed paths stay project-root-relative — the form the reindex and
+  // file-context hooks query with.
+  const outcome = await reindexProject({
     projectPath,
-    fileCount: files.length,
+    cartographerBinary: config.cartographerBinary,
+    log,
   });
-
-  const { spawnCartographer } = await import(
-    "@mimir/plugin-core/cartographer/client"
-  );
-  const { syncIndex } = await import("@mimir/plugin-core/cartographer/sync");
-
-  const [spawnErr, client] = await attempt(() =>
-    spawnCartographer(config.cartographerBinary as string, projectPath),
-  );
-  if (spawnErr || !client) {
-    log.error("cartographer spawn failed", {
-      projectPath,
-      error: spawnErr?.message,
-    });
-    return 0;
-  }
-
-  const parsed = [];
-  let parseFailures = 0;
-  for (const file of files) {
-    // git ls-files emits paths relative to the project root, which is the
-    // canonical form everything downstream now agrees on. Cartographer
-    // parses paths relative to its own cwd (= projectPath here), so
-    // passing the relative form through is the right call — and the
-    // file_path stamped onto the parsed output stays relative, matching
-    // what the reindex and file-context hooks query with after Slice 1.
-    const [err, result] = await attempt(() =>
-      client.parseFile(projectPath, file),
-    );
-    if (err) {
-      parseFailures++;
-      continue;
-    }
-    if (result) parsed.push(result);
-  }
-  client.kill();
-
-  if (parsed.length === 0) {
-    log.warn("no files parsed successfully", {
-      projectPath,
-      attempted: files.length,
-      parseFailures,
-    });
-    return 0;
-  }
+  if (outcome.status !== "synced") return;
 
   // Deterministic local project identity; no path, remote, or manifest
   // metadata crosses the server boundary.
-  const projectId = await getOrResolveProjectId(
-    config.serverUrl,
-    projectPath,
-    config.apiKey,
-  ).catch(() => null);
-  // Local write (MIM-91): full-scan replace drops deleted/moved files.
-  const result = await syncIndex(projectPath, parsed, "replace").catch(
-    (err) => {
-      log.error("syncIndex threw", { error: errMessage(err) });
-      return { ok: false, error: errMessage(err) };
+  const projectId = await activeProjectId(projectPath, {
+    config,
+    log,
+    failure: {
+      level: "debug",
+      message: "project id unresolved",
+      context: { projectPath },
     },
-  );
+  });
 
   log.info("session-start reindex complete", {
     projectPath,
     projectId,
-    attempted: files.length,
-    parsed: parsed.length,
-    parseFailures,
-    syncOk: result.ok,
+    attempted: outcome.attempted,
+    parsed: outcome.parsed,
+    parseFailures: outcome.parseFailures,
+    syncOk: outcome.syncOk,
     elapsed: `${Date.now() - start}ms`,
   });
+};
+
+export const runWorker = async (
+  projectPath: string,
+  deps: {
+    readonly reconcileAndSync: () => Promise<Record<string, unknown>>;
+    readonly sweepPayloads: (now: number) => ReturnType<typeof sweepPayloads>;
+    readonly reindex: (projectPath: string) => Promise<void>;
+  } = { reconcileAndSync, sweepPayloads, reindex },
+) => {
+  const [syncErr, synced] = await attempt(deps.reconcileAndSync);
+  if (syncErr) {
+    log.warn("boot reconcile failed", { error: syncErr.message });
+  } else {
+    log.info("org sync", { ...synced });
+  }
+  pruneIdleJournals();
+  const swept = await deps.sweepPayloads(Date.now());
+  if (swept.removed > 0 || swept.failures.length > 0)
+    log.info("payload sweep", { ...swept });
+  await deps.reindex(projectPath);
   return 0;
 };
 
@@ -249,5 +179,6 @@ export const runSessionStartCommand = async (args: readonly string[]) => {
     }
     return runWorker(projectPath);
   }
-  return runHook();
+  if (process.env.MIMIR_ACTIVE !== "1") return 0;
+  return runHook(await safeParseHookInput(await readPayload()));
 };

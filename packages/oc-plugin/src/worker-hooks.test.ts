@@ -9,11 +9,15 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { writeCoordinatorState } from "@mimir/plugin-core/guard";
+import {
+  readCoordinatorState,
+  writeCoordinatorState,
+} from "@mimir/plugin-core/guard";
 import type { VerifyOutcome } from "@mimir/plugin-core/verify";
 import {
   appendVerdict,
   createSessionRoles,
+  enforceRoleGuard,
   gateTaskOutput,
   guardReason,
   type SessionInfo,
@@ -46,6 +50,37 @@ const rolesFor = (
     calls.push(id);
     return sessions[id] ?? null;
   });
+
+test("dispatch leaves default calls alone but requires an explicit task for coordinators", async () => {
+  const root = dirs[dirs.length - 1] ?? "";
+  const input = {
+    tool: "subagent",
+    sessionID: "parent",
+  };
+  const roles = rolesFor({ parent: {} });
+  await enforceRoleGuard(roles, input, { agent: "mimir-test" }, root);
+  expect(await readCoordinatorState("parent")).toBeNull();
+  const planFile = join(root, "plan.md");
+  await Bun.write(planFile, "# Plan");
+  await writeCoordinatorState("parent", { active: true, planFile });
+  await expect(
+    enforceRoleGuard(roles, input, { agent: "mimir-test" }, root),
+  ).rejects.toThrow("task");
+  const output = { output: "STATUS: done", metadata: {} };
+  expect(
+    await gateTaskOutput(
+      {
+        tool: "subagent",
+        callID: "c",
+        sessionID: "parent",
+        args: { agent: "mimir-impl" },
+      },
+      output,
+      root,
+    ),
+  ).toBe("block");
+  expect(output.output).toContain("missing task base");
+});
 
 describe("createSessionRoles", () => {
   test("V2 lookup returns direct session info and retries failed lookups", async () => {
@@ -222,6 +257,11 @@ describe("guardReason", () => {
       ),
     ).toContain("delegates");
     await Bun.write(planFile, "# plan");
+    await writeCoordinatorState("main", {
+      active: true,
+      planFile,
+      task: { base: "a".repeat(40), worktree: WT },
+    });
     expect(
       await guardReason(
         roles,

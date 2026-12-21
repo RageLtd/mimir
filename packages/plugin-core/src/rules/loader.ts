@@ -2,7 +2,8 @@
  * Rule loader — glob, parse, and validate `.enforce.toml` files.
  *
  * Discovery: every file matching `.claude/**\/*.enforce.toml` under the
- * project root. Per-file shape: one rule per file (no top-level
+ * project root, then every `.enforce.toml` under Mimir's own rules
+ * directory. Per-file shape: one rule per file (no top-level
  * `[[rule]]` table needed). Body files referenced via `body = "..."`
  * are pre-loaded so the runner never touches the disk during
  * evaluation.
@@ -19,10 +20,11 @@
 import { access } from "node:fs/promises";
 import * as path from "node:path";
 import { Glob } from "bun";
-import { parseToml } from "../toml";
+import { loadMimirConfig } from "../mimir-toml";
+import { asRecord, parseToml } from "../toml";
 import { errMessage } from "../util";
 import { resolveBuiltin } from "./builtins";
-import { parseRuleFile } from "./project-rules";
+import { isDirectory, mimirRulesDir, parseRuleFile } from "./project-rules";
 import { compileCondition } from "./runner";
 import type {
   CompiledCondition,
@@ -36,6 +38,8 @@ import type {
 
 /** Glob pattern for rule discovery, relative to project root. */
 const ENFORCE_GLOB = ".claude/**/*.enforce.toml";
+/** The rules Mimir ships, relative to its rules directory. */
+const SHIPPED_GLOB = "**/*.enforce.toml";
 
 /** Hookify event vocabulary — anything else is a `LoadError`. */
 const VALID_EVENTS: ReadonlySet<RuleEvent> = new Set([
@@ -59,20 +63,25 @@ const VALID_SEVERITIES: readonly RuleSeverity[] = ["nudge", "block"];
 const isSeverity = (value: unknown) => value === "nudge" || value === "block";
 
 /**
- * Load and validate every `.enforce.toml` under `projectPath`.
+ * Load and validate every `.enforce.toml` under `projectPath`, then the
+ * ones Mimir ships.
  *
  * Returns `{ rules, errors }` — both arrays may be non-empty
  * simultaneously. The agent emits one error notification listing every
  * `LoadError`; the runner uses `rules` regardless. Duplicate `id`
  * values across files surface as a `LoadError` for the second-loaded
- * file (first wins, the duplicate is dropped).
+ * file (first wins, the duplicate is dropped). A rule set to `false` in
+ * the `[rules]` table of `mimir.toml` is left out.
  */
 export const loadRules = async (projectPath: string) => {
-  const glob = new Glob(ENFORCE_GLOB);
   const rules: RuleEntry[] = [];
   const errors: LoadError[] = [];
   const seenIds = new Set<string>();
   const checkoutCache = new Map<string, Promise<boolean>>();
+  const mimirDir = mimirRulesDir();
+  const roots = [{ cwd: projectPath, glob: new Glob(ENFORCE_GLOB) }];
+  if (await isDirectory(mimirDir))
+    roots.push({ cwd: mimirDir, glob: new Glob(SHIPPED_GLOB) });
 
   // `dot: true` is required because the discovery root lives under
   // `.claude/`. Bun's Glob (like most modern globs) skips dot-prefixed
@@ -89,33 +98,41 @@ export const loadRules = async (projectPath: string) => {
   // dangling link is the normal state after the plugin cache is pruned or
   // version-bumped, and it should degrade quietly rather than take the
   // loader down.
-  for await (const relativePath of glob.scan({
-    cwd: projectPath,
-    dot: true,
-    followSymlinks: true,
-  })) {
-    if (await insideNestedCheckout(relativePath, projectPath, checkoutCache)) {
-      continue;
+  for (const { cwd, glob } of roots) {
+    for await (const relativePath of glob.scan({
+      cwd,
+      dot: true,
+      followSymlinks: true,
+    })) {
+      if (await insideNestedCheckout(relativePath, cwd, checkoutCache)) {
+        continue;
+      }
+      const absPath = path.join(cwd, relativePath);
+      const result = await loadOne(absPath, projectPath);
+      if (!result.ok) {
+        errors.push(result.error);
+        continue;
+      }
+      // A project rule with a shipped rule's id replaces it.
+      if (seenIds.has(result.rule.id) && cwd === mimirDir) continue;
+      if (seenIds.has(result.rule.id)) {
+        errors.push({
+          path: absPath,
+          id: result.rule.id,
+          message: `duplicate rule id "${result.rule.id}" — first definition wins, this file is ignored`,
+        });
+        continue;
+      }
+      seenIds.add(result.rule.id);
+      rules.push(result.rule);
     }
-    const absPath = path.join(projectPath, relativePath);
-    const result = await loadOne(absPath, projectPath);
-    if (!result.ok) {
-      errors.push(result.error);
-      continue;
-    }
-    if (seenIds.has(result.rule.id)) {
-      errors.push({
-        path: absPath,
-        id: result.rule.id,
-        message: `duplicate rule id "${result.rule.id}" — first definition wins, this file is ignored`,
-      });
-      continue;
-    }
-    seenIds.add(result.rule.id);
-    rules.push(result.rule);
   }
 
-  return { rules, errors } as const;
+  const switches = asRecord((await loadMimirConfig(projectPath)).rules);
+  return {
+    rules: switches ? rules.filter((r) => switches[r.id] !== false) : rules,
+    errors,
+  } as const;
 };
 
 /**

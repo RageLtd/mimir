@@ -1,10 +1,10 @@
 /**
- * Rules engine PreToolUse hook adapter.
+ * Rules engine on a tool call — `mimir-cc rules`.
  *
- * Wired into ~/.mimir/settings.json as a PreToolUse hook command. CC
- * invokes it with the hook payload on stdin; we read it, run the rule
- * engine against `.claude/**\/*.enforce.toml` files in the session's
- * project root, and answer in the CC hook protocol:
+ * Run by the hooks module's `tool.call` hook with the PreToolUse payload
+ * on stdin; we read it, run the rule engine against
+ * `.claude/**\/*.enforce.toml` files in the session's project root, and
+ * answer in the PreToolUse protocol, which the module maps onto the call:
  *
  *   blocking finding → permissionDecision: "deny" with the findings as
  *                      the reason (the call does not run)
@@ -25,6 +25,8 @@ import {
   runAndPartition,
 } from "@mimir/plugin-core/rules";
 import { errMessage } from "@mimir/plugin-core/util";
+import { withAgentCwd } from "./agent-worktree";
+import { readPayload } from "./hook-payload";
 import { createLogger } from "./logger";
 
 const log = createLogger("rules-hook");
@@ -44,16 +46,10 @@ type HookInput = {
   readonly session_id?: string;
   readonly hook_event_name?: string;
   readonly cwd?: string;
+  readonly agent_id?: string;
+  readonly agent_type?: string;
   readonly tool_name?: string;
   readonly tool_input?: unknown;
-};
-
-const readStdin = async () => {
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of Bun.stdin.stream()) {
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
 };
 
 const safeParseHookInput = (raw: string) => {
@@ -71,7 +67,8 @@ const safeParseHookInput = (raw: string) => {
  * engine then no-ops gracefully because none of its field extractors
  * find the values they need.
  *
- * `cwd` from the hook event is the session's project root, matching
+ * `cwd` is the session's project root — or, for a subagent, its
+ * worktree (`withAgentCwd`) — matching
  * the engine's expectation for builtins like `file-length` that read
  * the on-disk file when relative paths are passed.
  */
@@ -97,8 +94,8 @@ export const buildContext = (input: HookInput) =>
 export const runRulesHook = async () => {
   if (process.env.MIMIR_ACTIVE !== "1") return 0;
 
-  const raw = await readStdin();
-  const input = await safeParseHookInput(raw);
+  const raw = await readPayload();
+  const { input } = await withAgentCwd(await safeParseHookInput(raw));
   const ctx = buildContext(input);
 
   if (!ctx.toolName) return 0;

@@ -6,14 +6,18 @@ import { loadRules } from "./loader";
 import { runRules } from "./runner";
 
 let projectPath: string;
+const savedHome = process.env.MIMIR_HOME;
 
 beforeEach(async () => {
   projectPath = await mkdtemp(join(tmpdir(), "rules-scoping-"));
   await mkdir(join(projectPath, ".claude/rules"), { recursive: true });
+  process.env.MIMIR_HOME = join(projectPath, "mimir-home");
 });
 
 afterEach(async () => {
   await rm(projectPath, { recursive: true, force: true });
+  if (savedHome === undefined) delete process.env.MIMIR_HOME;
+  else process.env.MIMIR_HOME = savedHome;
 });
 
 const loadScopedRule = async (

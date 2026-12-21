@@ -215,6 +215,7 @@ pattern = 'class SongSource'
   assert.deepEqual([...host.sessionHooks.keys()].sort(), [
     "compaction",
     "context",
+    "experimental.idle",
     "generate",
     "prompt",
     "title",

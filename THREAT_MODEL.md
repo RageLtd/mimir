@@ -9,9 +9,16 @@
 
 Mimir's cloud design keeps tenant content and project metadata outside the
 operator's trust boundary. Conversations, source code, Cartographer indexes,
-embeddings, inference, and project discovery remain local. Memories and
+embeddings, and project discovery never reach the server. Memories and
 playbooks leave a device only as AES-256-GCM envelopes encrypted with an org
 key that the server never receives unwrapped.
+
+Inference and memory distillation go to the model provider the user selects,
+which sits outside this model. Distillation is only as private as the model
+that performs it: a local endpoint keeps the transcript on the device, while
+Claude Code's default sends it to the session's own provider, the party that
+already receives the session's turns. No distribution sends it to the Mimir
+server.
 
 Envelope v2 authenticates the record id, org, kind, key generation, record
 version, and tombstone bit. A server cannot turn a live record into a delete,
@@ -94,13 +101,16 @@ The principal data flows are:
 1. The client derives project identity from a normalized git remote, falling
    back to an absolute local path when no remote exists. Project metadata is
    never sent to the server.
-2. Local extraction writes plaintext memories to the local SQLite replica.
+2. Extraction runs on a user-selected model — a configured endpoint, or on
+   Claude Code by default the session's own model — and writes plaintext
+   memories to the local SQLite replica. The conversation text it reads is
+   sent to that model and to nothing else.
 3. Sync seals dirty rows with the current org key and sends only wire
    envelopes. Pull decrypts and validates them before applying them locally.
 4. Key ceremonies generate user X25519 material locally. The server stores
    public keys, encrypted user keysets, and org keyrings wrapped per member.
-5. Inference and embeddings run locally or go directly to a provider under
-   user-supplied credentials.
+5. Embeddings run locally. Inference runs locally or goes directly to a
+   provider under the user's own credentials.
 6. `/mcp` exposes process logs only after a separate operator bearer token.
    Better Auth tenant sessions and API keys never authorize it.
 
@@ -148,7 +158,7 @@ AEAD tag, and cannot authorize the operator MCP with a tenant credential.
 | `/v1/system-prompt` | Server to client boot | Authentication in cloud mode; content is operator-published |
 | `/mcp` | Operator to global diagnostics | Dedicated `MIMIR_OPERATOR_TOKEN`; disabled when unset |
 | Dashboard forms and Custom Elements | Browser to same-origin APIs | Session gate, origin checks, local WebAuthn PRF ceremony, text-only rendering |
-| Client release/update channel | Publisher to developer device | Private repository transport today; publisher verification remains incomplete |
+| Client release/update channel | Publisher to developer device | Repository transport today; publisher verification remains incomplete |
 
 ## Key hierarchy and recovery
 
@@ -258,7 +268,7 @@ depending on a fresh-device recovery from the server copy.
 | TM-004 | Server replays or withholds valid state | High | Local high-water versions; strict monotonic acceptance; equal-state refusal | Fresh/wiped devices require an external transparency or peer checkpoint for proof of newest state |
 | TM-005 | Tenant reads process-wide logs | High | Dedicated operator token; endpoint disabled when unset | Token rotation and operator secret management remain operational duties |
 | TM-006 | Server reads project metadata | High | Deterministic local project identity; `/v1/projects` unmounted | Purge legacy `project` rows before claiming an upgraded deployment is fully operator-blind |
-| TM-007 | Malicious or substituted client release | Critical | Open-source review, authenticated private repository transport | Add attestations/digests and verify before binary replacement |
+| TM-007 | Malicious or substituted client release | Critical | Open-source review, authenticated repository transport | Add attestations/digests and verify before binary replacement |
 | TM-008 | Compromised developer device reads local data | High | OS device protections and credential store | Plaintext replica and source code are intentionally available to the local user |
 | TM-009 | Oversized authenticated input exhausts server resources | Medium | Batch, field, integer, closed-set, nonce, and payload bounds | Add route-wide body limits, quotas, and bounded connection timeouts |
 | TM-010 | Removed member reads future content | High | Rotation and per-member wraps | Removed member retains already received plaintext and old key generations |
@@ -297,7 +307,7 @@ Security reviews should begin at these ownership seams:
   migration.
 - `packages/server/src/web/browser/memory-*` for browser validation,
   zeroization, and byte compatibility with the canonical seam.
-- `.github/workflows/*release*` and updater scripts for the unresolved client
+- `.forgejo/workflows/*release*` and updater scripts for the unresolved client
   authenticity boundary.
 
 ## Self-hosted mode
